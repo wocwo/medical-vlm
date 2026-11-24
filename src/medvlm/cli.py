@@ -240,6 +240,8 @@ def _cmd_diagnose(args: argparse.Namespace, settings: Settings) -> int:
                     "refusal_reason": result.refusal_reason,
                     "verification": result.verification,
                     "facts": result.facts,
+                    "repairs": result.repairs,
+                    "repaired": result.repaired,
                 },
                 ensure_ascii=False,
                 indent=2,

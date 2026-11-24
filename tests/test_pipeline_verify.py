@@ -36,6 +36,7 @@ def _pipeline(settings: Settings, text: str) -> tuple[DiagnosisPipeline, FakeMod
 
 
 def test_hallucinated_number_triggers_safe_mode(settings: Settings, synthetic_image):
+    settings.safety.repair_enabled = False  # 显式关闭修复，验证降级路径仍在
     pipeline, model = _pipeline(settings, HALLUCINATED_REPORT)
     result = pipeline.diagnose(synthetic_image, "有没有出血", use_rag=False)
     assert model.calls == 1
@@ -43,6 +44,15 @@ def test_hallucinated_number_triggers_safe_mode(settings: Settings, synthetic_im
     assert "仅列出可测量事实" in result.diagnosis
     assert result.verification["passed"] is False
     assert result.facts
+
+
+def test_hallucination_repaired_without_safe_mode(settings: Settings, synthetic_image):
+    pipeline, _ = _pipeline(settings, HALLUCINATED_REPORT)
+    result = pipeline.diagnose(synthetic_image, "有没有出血", use_rag=False)
+    assert result.repaired is True
+    assert result.safe_mode is False
+    assert "180 HU" not in result.diagnosis
+    assert any(item["check"] == "numeric_grounding" for item in result.repairs)
 
 
 def test_grounded_report_passes(settings: Settings, synthetic_image):

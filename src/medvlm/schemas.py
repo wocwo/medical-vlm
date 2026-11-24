@@ -37,6 +37,8 @@ class DiagnosisResponse(BaseModel):
     refusal_reason: str | None = None
     verification: dict | None = None
     facts: list[dict] = Field(default_factory=list)
+    repairs: list[dict] = Field(default_factory=list)
+    repaired: bool = False
 
 
 class RAGQueryRequest(BaseModel):

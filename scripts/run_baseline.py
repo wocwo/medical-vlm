@@ -57,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
                 "refusal_reason": result.refusal_reason,
                 "verification": result.verification,
                 "facts": result.facts,
+                "repairs": result.repairs,
+                "repaired": result.repaired,
             }
         )
         for claim_index, text in enumerate(split_claims(result.diagnosis), start=1):

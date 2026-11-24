@@ -42,6 +42,7 @@ server:
 safety:
   append_disclaimer: true
   verify_enabled: true        # 质量闸门 + 规则校验 + safe_mode
+  repair_enabled: true        # 失败先定向修复，仍失败才 safe_mode
   require_review_notice: true
 
 log_level: INFO

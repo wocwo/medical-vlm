@@ -147,6 +147,8 @@ class SafetySettings:
     require_review_notice: bool = True
     # 规则校验 + 质量闸门；失败降级为事实清单（safe_mode）
     verify_enabled: bool = True
+    # 校验失败先做定向修复（删/降级），仍失败才 safe_mode
+    repair_enabled: bool = True
     red_flag_terms: list[str] = field(default_factory=lambda: list(RED_FLAG_TERMS))
 
     def validate(self) -> None:

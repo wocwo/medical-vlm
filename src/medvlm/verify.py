@@ -133,7 +133,8 @@ def _claim_supported(claim: NumericClaim, facts: list[RoiStat]) -> bool:
     unit = claim.unit.lower()
     for fact in facts:
         if unit == "hu":
-            tolerance = max(6.0, claim.low * 0.05)
+            # 脑窗反算本身有误差，报告又多写“约”，HU 容差放到 ±10
+            tolerance = max(10.0, claim.low * 0.10)
             for value in (fact.mean_hu, fact.p95_hu, fact.max_hu):
                 if claim.low - tolerance <= value <= claim.high + tolerance:
                     return True

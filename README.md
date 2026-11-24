@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-159%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-171%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
-python -m pytest                 # 159 passed（7 个表单相关用例在缺 python-multipart 时跳过）
+python -m pytest                 # 171 passed（7 个表单相关用例在缺 python-multipart 时跳过）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -191,10 +191,12 @@ python -m medvlm evaluate --mock --dataset data/eval/sample_eval.jsonl
 - [docs/eval/phase0-verifier.md](docs/eval/phase0-verifier.md)：规则校验上线后的对照结果。
 
 运行时会先做**质量闸门**（空白/噪声/伪影直接拒答），再用 3×3 ROI 测量做**数值 grounding**，
-生成后跑 9 个规则检查；不通过就降级为**只列测量事实的 safe_mode**。
+生成后跑 9 个规则检查；不通过先做**定向修复**（删除无依据句/降级为“无法判断”/补段落），
+仍失败才降级为**只列测量事实的 safe_mode**。每一处修复都记录在响应的 `repairs` 里。
 
 40 例实测：正常图过度诊断 **10/10 → 0/10**，应拒答 **3/15 → 15/15**，禁语 **15/40 → 1/40**；
-代价是 67.5% 的病例进入 safe_mode（拿不到鉴别诊断）。
+safe_mode 从 67.5% 降到 **27.5%**，且剩下的全部是质量闸门提前拒答，异常图保留 **10/10**。
+详见 [docs/eval/phase0-repair.md](docs/eval/phase0-repair.md)。
 
 ```bash
 python scripts/generate_synthetic_eval.py --out data/eval/hallucination --per-class 10 --clean

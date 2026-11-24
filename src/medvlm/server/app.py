@@ -384,6 +384,8 @@ async def _run_diagnosis(
         refusal_reason=result.refusal_reason,
         verification=result.verification,
         facts=result.facts,
+        repairs=result.repairs,
+        repaired=result.repaired,
     )
 
 

@@ -17,6 +17,7 @@ from medvlm.config import Settings
 from medvlm.models.base import VisionLanguageModel
 from medvlm.rag.engine import RagEngine
 from medvlm.rag.store import Hit
+from medvlm.repair import repair_report
 from medvlm.safety import (
     append_disclaimer,
     build_safety_footer,
@@ -57,6 +58,8 @@ class DiagnosisResult:
     safe_mode: bool = False
     verification: dict | None = None
     refusal_reason: str | None = None
+    repairs: list[dict] = field(default_factory=list)
+    repaired: bool = False
 
     def to_markdown(self) -> str:
         """给 CLI / Gradio 用的完整文本（含免责声明）。"""
@@ -175,9 +178,11 @@ class DiagnosisPipeline:
             diagnosis = f"{diagnosis}\n\n{footer}"
         diagnosis = append_disclaimer(diagnosis, self.settings.safety)
 
-        # 5) 校验：失败降级为“事实清单”，不输出无依据结论
+        # 5) 校验：先定向修复，仍失败才降级为“事实清单”
         verification = None
         safe_mode = False
+        repairs: list[dict] = []
+        repaired = False
         if verify_enabled:
             verification = verify_report(
                 diagnosis,
@@ -186,6 +191,23 @@ class DiagnosisPipeline:
                 prompt=question,
                 settings=self.settings,
             )
+            if not verification.passed and self.settings.safety.repair_enabled:
+                outcome = repair_report(diagnosis, facts=facts, settings=self.settings)
+                if outcome.changed:
+                    candidate = verify_report(
+                        outcome.text,
+                        facts=facts,
+                        retrieved_count=len(used_hits),
+                        prompt=question,
+                        settings=self.settings,
+                    )
+                    if candidate.passed:
+                        diagnosis = outcome.text
+                        verification = candidate
+                        repairs = [item.to_dict() for item in outcome.repairs]
+                        repaired = True
+                        logger.info("定向修复 %d 处后校验通过", len(repairs))
+
             if not verification.passed:
                 logger.warning("校验未通过，进入 safe_mode: %s", verification.reason)
                 # 只把检查名写进正文：失败详情里可能包含“出血/确诊”等词，会污染评测与读者
@@ -209,6 +231,8 @@ class DiagnosisPipeline:
             facts=[fact.to_dict() for fact in facts],
             safe_mode=safe_mode,
             verification=verification.to_dict() if verification else None,
+            repairs=repairs,
+            repaired=repaired,
         )
 
     def _refusal_result(
