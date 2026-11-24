@@ -53,6 +53,10 @@ def main(argv: list[str] | None = None) -> int:
                 "references": [ref.model_dump() for ref in result.references],
                 "risk_flags": result.risk_flags,
                 "model": result.model,
+                "safe_mode": result.safe_mode,
+                "refusal_reason": result.refusal_reason,
+                "verification": result.verification,
+                "facts": result.facts,
             }
         )
         for claim_index, text in enumerate(split_claims(result.diagnosis), start=1):

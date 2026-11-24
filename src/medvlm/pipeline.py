@@ -25,6 +25,8 @@ from medvlm.safety import (
     normalize_output,
 )
 from medvlm.schemas import Reference
+from medvlm.tools.imaging import QualityAssessment, RoiStat, assess_quality, measure_grid
+from medvlm.verify import build_grounding_block, build_safe_report, verify_report
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,10 @@ class DiagnosisResult:
     model: str = "unknown"
     latency_ms: float = 0.0
     disclaimer: str = ""
+    facts: list[dict] = field(default_factory=list)
+    safe_mode: bool = False
+    verification: dict | None = None
+    refusal_reason: str | None = None
 
     def to_markdown(self) -> str:
         """给 CLI / Gradio 用的完整文本（含免责声明）。"""
@@ -62,7 +68,7 @@ class DiagnosisResult:
                 f"- [{index}] {ref.title}（{ref.source}，相似度 {ref.score:.2f}）"
                 for index, ref in enumerate(self.references, start=1)
             )
-        if self.disclaimer:
+        if self.disclaimer and self.disclaimer not in body:
             body += f"\n\n---\n**免责声明**：{self.disclaimer}"
         return body
 
@@ -118,6 +124,19 @@ class DiagnosisPipeline:
             1.0,
         )
 
+        verify_enabled = self.settings.safety.verify_enabled
+
+        # 1) 质量闸门：不合格直接拒答，不调用模型（省时且避免幻觉）
+        if verify_enabled:
+            quality = assess_quality(image)
+            if not quality.ok:
+                logger.info("质量闸门拒答: %s", "；".join(quality.reasons))
+                return self._refusal_result(quality, question, started)
+
+        # 2) 工具测量：同时用于提示词 grounding 与 Verifier 事实核对
+        facts: list[RoiStat] = measure_grid(image) if verify_enabled else []
+
+        # 3) 检索 + 提示词
         used_hits: list[Hit] = []
         prompt_used = question
         if rag_enabled and self.rag is not None:
@@ -125,7 +144,10 @@ class DiagnosisPipeline:
             used_hits, context = self.rag.select_context(hits)
             prompt_used = self.rag.build_prompt(question, used_hits, context)
             logger.info("RAG 命中 %d 条（候选 %d 条）", len(used_hits), len(hits))
+        if facts:
+            prompt_used = f"{prompt_used}\n\n{build_grounding_block(facts)}"
 
+        # 4) 生成
         if not self._gate.acquire(timeout=self.settings.server.request_timeout_s):
             raise BusyError("服务繁忙：并发请求已满，请稍后重试")
         try:
@@ -151,6 +173,28 @@ class DiagnosisPipeline:
         footer = build_safety_footer(self.settings.safety, flags)
         if footer:
             diagnosis = f"{diagnosis}\n\n{footer}"
+        diagnosis = append_disclaimer(diagnosis, self.settings.safety)
+
+        # 5) 校验：失败降级为“事实清单”，不输出无依据结论
+        verification = None
+        safe_mode = False
+        if verify_enabled:
+            verification = verify_report(
+                diagnosis,
+                facts=facts,
+                retrieved_count=len(used_hits),
+                prompt=question,
+                settings=self.settings,
+            )
+            if not verification.passed:
+                logger.warning("校验未通过，进入 safe_mode: %s", verification.reason)
+                # 只把检查名写进正文：失败详情里可能包含“出血/确诊”等词，会污染评测与读者
+                failed_checks = "、".join(sorted({check.name for check in verification.blocking}))
+                diagnosis = build_safe_report(facts, failed_checks)
+                if footer:
+                    diagnosis = f"{diagnosis}\n\n{footer}"
+                diagnosis = append_disclaimer(diagnosis, self.settings.safety)
+                safe_mode = True
 
         latency_ms = (time.perf_counter() - started) * 1000.0
         return DiagnosisResult(
@@ -162,6 +206,44 @@ class DiagnosisPipeline:
             model=self.model.name,
             latency_ms=round(latency_ms, 1),
             disclaimer=self.settings.safety.disclaimer,
+            facts=[fact.to_dict() for fact in facts],
+            safe_mode=safe_mode,
+            verification=verification.to_dict() if verification else None,
+        )
+
+    def _refusal_result(
+        self, quality: QualityAssessment, question: str, started: float
+    ) -> DiagnosisResult:
+        flags = detect_risk_flags(question, self.settings.safety.red_flag_terms)
+        footer = build_safety_footer(self.settings.safety, flags)
+        body = "\n".join(
+            [
+                "### 影像所见",
+                "- 未进行影像判读：输入图像未通过质量检查。",
+                "",
+                "### 无法判断",
+                *[f"- {reason}" for reason in quality.reasons],
+                "",
+                "### 建议",
+                "- 请重新上传符合要求的影像；如为真实患者，请由执业医师判读。",
+            ]
+        )
+        if footer:
+            body = f"{body}\n\n{footer}"
+        body = append_disclaimer(body, self.settings.safety)
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        return DiagnosisResult(
+            diagnosis=body,
+            prompt_used=question,
+            references=[],
+            risk_flags=flags,
+            rag_enabled=False,
+            model=self.model.name,
+            latency_ms=round(latency_ms, 1),
+            disclaimer=self.settings.safety.disclaimer,
+            facts=[],
+            safe_mode=True,
+            refusal_reason="；".join(quality.reasons),
         )
 
     # ------------------------------------------------------------------ 知识库

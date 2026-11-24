@@ -24,7 +24,8 @@ def test_pipeline_can_disable_rag_per_request(pipeline, synthetic_image):
     without_rag = pipeline.diagnose(synthetic_image, "脑出血", use_rag=False)
     assert without_rag.rag_enabled is False
     assert without_rag.references == []
-    assert without_rag.prompt_used == "脑出血"
+    assert without_rag.prompt_used.startswith("脑出血")
+    assert "本图实测数据" in without_rag.prompt_used  # 工具 grounding 仍会注入
     # 关键回归：请求级开关不会污染共享状态
     assert pipeline.rag is not None
     assert with_rag.rag_enabled is True

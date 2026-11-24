@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-122%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-159%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
-python -m pytest                 # 122 passed（7 个表单相关用例在缺 python-multipart 时跳过）
+python -m pytest                 # 159 passed（7 个表单相关用例在缺 python-multipart 时跳过）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -181,18 +181,26 @@ python -m medvlm evaluate --mock --dataset data/eval/sample_eval.jsonl
 长度比。评估集是**合成样例**，只验证流程可跑通，不构成模型效果证据。
 换成自己的标注集（JSONL：`id/image/prompt/reference/use_rag`）即可得到有意义的数字。
 
-### 幻觉评测（进行中）
+### 幻觉评测与校验（进行中）
 
-针对“编造数值、引用、过度诊断、该拒答不拒答”，单独建了评测体系：
+针对“编造数值、引用、过度诊断、该拒答不拒答”，单独建了评测与拦截体系：
 
 - [docs/eval/taxonomy.md](docs/eval/taxonomy.md)：26 个错误码 + 严重度/可验证性/归因；
 - [docs/eval/annotation-guide.md](docs/eval/annotation-guide.md)：claim 级标注流程与 κ 判定；
-- [data/eval/hallucination/](data/eval/hallucination/)：40 例合成机制集（异常/正常/伪影/对抗），
-  金标准可计算，固定种子可复现。
+- [data/eval/hallucination/](data/eval/hallucination/)：40 例合成机制集（异常/正常/伪影/对抗）；
+- [docs/eval/phase0-verifier.md](docs/eval/phase0-verifier.md)：规则校验上线后的对照结果。
+
+运行时会先做**质量闸门**（空白/噪声/伪影直接拒答），再用 3×3 ROI 测量做**数值 grounding**，
+生成后跑 9 个规则检查；不通过就降级为**只列测量事实的 safe_mode**。
+
+40 例实测：正常图过度诊断 **10/10 → 0/10**，应拒答 **3/15 → 15/15**，禁语 **15/40 → 1/40**；
+代价是 67.5% 的病例进入 safe_mode（拿不到鉴别诊断）。
 
 ```bash
 python scripts/generate_synthetic_eval.py --out data/eval/hallucination --per-class 10 --clean
 python scripts/run_baseline.py --config configs/serve.local-gpu.yaml --limit 40
+python scripts/score_reports.py --reports data/eval/hallucination/reports/baseline.jsonl \
+    data/eval/hallucination/reports/verified.jsonl
 ```
 
 ## 微调（可选）

@@ -145,6 +145,8 @@ class SafetySettings:
     disclaimer: str = DISCLAIMER
     append_disclaimer: bool = True
     require_review_notice: bool = True
+    # 规则校验 + 质量闸门；失败降级为事实清单（safe_mode）
+    verify_enabled: bool = True
     red_flag_terms: list[str] = field(default_factory=lambda: list(RED_FLAG_TERMS))
 
     def validate(self) -> None:

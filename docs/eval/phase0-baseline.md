@@ -65,9 +65,12 @@
 
 ## 7. 下一步
 
-1. 实现 17 个 rule 类检查（A4/A5/A7/A8/A9、B2/B4、C3/C4/C6/C7、D1-D6）；
+1. 实现 rule 类检查（A4/A5/A7/A8/A9、B2/B4、C3/C4/C6/C7、D1-D6）；
 2. 用同一批 40 例跑“开校验”对照，报告 claim 级幻觉率与拒答混淆矩阵；
 3. 人工标注 260 条 claim（双人 + 仲裁），算第一版 κ；
 4. 扩到 150 例（加 40 例真实脱敏影像，若可获取）。
 
 > 复现：`python scripts/run_baseline.py --config configs/serve.local-gpu.yaml --limit 40`
+
+**后续结果**：规则校验上线后的对照（过度诊断 10/10 → 0/10、拒答 3/15 → 15/15、
+safe_mode 67.5%）见 [phase0-verifier.md](phase0-verifier.md)。

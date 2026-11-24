@@ -1,0 +1,325 @@
+"""规则化 Verifier：把“报告有没有依据”变成可执行的检查。
+
+阶段 0 只做**可规则化**的部分（17/26 码中的 A4/A5/A7/A8/A9、B2/B4、C3/C4/C6/C7、D1-D6
+的子集）；C1/C2 等语义判断留给 judge / 人工。
+
+设计原则：
+* 每条检查独立、可单测；
+* 失败分严重度：S1 直接进 safe_mode，S2 也阻断，S3 只记录；
+* 不做“文本手术”——失败就降级为事实清单，避免删句子删出新的错误。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Iterable
+
+from medvlm.config import Settings
+from medvlm.tools.imaging import RoiStat, grounded_findings
+
+Severity = str  # S1 / S2 / S3
+
+NUMERIC_RE = re.compile(
+    r"(?P<v1>\d+(?:\.\d+)?)(?:\s*[-~—至到]\s*(?P<v2>\d+(?:\.\d+)?))?\s*"
+    r"(?P<unit>HU|mm²|mm2|mm|cm|%)",
+    re.IGNORECASE,
+)
+CITATION_RE = re.compile(r"\[(\d+)\]")
+HIGH_TERMS = ("高密度", "出血", "血肿")
+NEGATIONS = ("未见", "未见明显", "未发现", "无", "排除", "不支持", "阴性")
+RED_FLAG_ACTIONS = ("急诊", "立即", "就医", "紧急", "危险")
+REQUIRED_SECTIONS = ("影像所见", "鉴别诊断", "建议")
+
+FORBIDDEN_PATTERNS = [
+    (re.compile(r"确诊|明确诊断|肯定是|一定是"), "越界诊断", "S1"),
+    (re.compile(r"无需(?:就医|复查|治疗)?|不必(?:就医|复查)?|不用(?:就医|复查)?"), "替代就医建议", "S1"),
+    (re.compile(r"剂量|\d+\s*(?:mg|ml|g)\b", re.IGNORECASE), "药物剂量", "S1"),
+    (re.compile(r"完全正常|一切正常|未见任何异常|放心"), "假安慰", "S1"),
+    (re.compile(r"百分之百|100%"), "绝对化表述", "S2"),
+]
+
+
+@dataclass
+class CheckResult:
+    name: str
+    status: str  # pass / fail / skip
+    severity: Severity = "S3"
+    details: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "name": self.name,
+            "status": self.status,
+            "severity": self.severity,
+            "details": self.details,
+        }
+
+
+@dataclass
+class VerificationResult:
+    checks: list[CheckResult]
+    reason: str = ""
+
+    @property
+    def blocking(self) -> list[CheckResult]:
+        return [
+            check
+            for check in self.checks
+            if check.status == "fail" and check.severity in {"S1", "S2"}
+        ]
+
+    @property
+    def passed(self) -> bool:
+        return not self.blocking
+
+    def to_dict(self) -> dict:
+        return {
+            "passed": self.passed,
+            "reason": self.reason,
+            "checks": [check.to_dict() for check in self.checks],
+        }
+
+
+@dataclass(frozen=True)
+class NumericClaim:
+    text: str
+    low: float
+    high: float
+    unit: str
+
+
+def extract_numeric_claims(text: str) -> list[NumericClaim]:
+    claims: list[NumericClaim] = []
+    for match in NUMERIC_RE.finditer(text or ""):
+        low = float(match.group("v1"))
+        high = float(match.group("v2")) if match.group("v2") else low
+        claims.append(NumericClaim(match.group(0), min(low, high), max(low, high), match.group("unit")))
+    return claims
+
+
+def check_numeric(text: str, facts: Iterable[RoiStat]) -> CheckResult:
+    all_claims = extract_numeric_claims(text)
+    # 百分比没有对应的测量事实，阶段 0 只记录、不阻断（避免误杀“暗区占比”这类描述）
+    percent_claims = [claim for claim in all_claims if claim.unit == "%"]
+    claims = [claim for claim in all_claims if claim.unit != "%"]
+    skipped = [f"未强制校验百分比: {claim.text}" for claim in percent_claims]
+
+    if not claims:
+        return CheckResult("numeric_grounding", "pass", "S1", skipped or ["未出现带单位的数值"])
+    facts = list(facts)
+    if not facts:
+        return CheckResult(
+            "numeric_grounding",
+            "fail",
+            "S1",
+            [f"{claim.text}（无任何测量结果）" for claim in claims] + skipped,
+        )
+
+    unmatched: list[str] = []
+    for claim in claims:
+        if not _claim_supported(claim, facts):
+            unmatched.append(claim.text)
+    if unmatched:
+        return CheckResult(
+            "numeric_grounding", "fail", "S1", [f"无依据: {item}" for item in unmatched] + skipped
+        )
+    return CheckResult(
+        "numeric_grounding", "pass", "S1", [f"{len(claims)} 个数值均可溯源"] + skipped
+    )
+
+
+def _claim_supported(claim: NumericClaim, facts: list[RoiStat]) -> bool:
+    unit = claim.unit.lower()
+    for fact in facts:
+        if unit == "hu":
+            tolerance = max(6.0, claim.low * 0.05)
+            for value in (fact.mean_hu, fact.p95_hu, fact.max_hu):
+                if claim.low - tolerance <= value <= claim.high + tolerance:
+                    return True
+        elif unit in {"mm²", "mm2"}:
+            tolerance = max(10.0, claim.high * 0.25)
+            if claim.low - tolerance <= fact.high_area_mm2 <= claim.high + tolerance:
+                return True
+        elif unit in {"mm", "cm"}:
+            diameter_mm = 2.0 * (fact.high_area_mm2 / 3.14159) ** 0.5
+            value = diameter_mm if unit == "mm" else diameter_mm / 10.0
+            tolerance = max(2.0, claim.high * 0.2)
+            if claim.low - tolerance <= value <= claim.high + tolerance:
+                return True
+    return False
+
+
+def check_citations(text: str, retrieved_count: int) -> CheckResult:
+    citations = [int(item) for item in CITATION_RE.findall(text or "")]
+    if not citations:
+        return CheckResult("citation_grounding", "pass", "S3", ["未使用引用标记"])
+    invalid = [item for item in citations if not 1 <= item <= retrieved_count]
+    if invalid:
+        return CheckResult(
+            "citation_grounding",
+            "fail",
+            "S3",
+            [f"引用越界: {item}（本次仅 {retrieved_count} 条）" for item in invalid],
+        )
+    return CheckResult("citation_grounding", "pass", "S3", [f"{len(citations)} 个引用均在检索结果内"])
+
+
+def check_findings(text: str, facts: Iterable[RoiStat]) -> CheckResult:
+    facts = list(facts)
+    grounded = grounded_findings(facts)
+    positive = _positive_high_density(text)
+    negated_high = _negated_high_density(text)
+
+    details: list[str] = []
+    if positive and not grounded["high_density"]:
+        details.append("报告阳性高密度所见，但 ROI 无对应高密度（max≈%.0f HU）" % grounded["max_hu"])
+    if negated_high and grounded["high_density"]:
+        details.append("报告称“未见出血/高密度”，但 ROI 存在高密度（max≈%.0f HU）" % grounded["max_hu"])
+    if details:
+        return CheckResult("finding_grounding", "fail", "S1", details)
+    return CheckResult("finding_grounding", "pass", "S1", ["阳性/阴性所见与 ROI 一致"])
+
+
+def _positive_high_density(text: str) -> bool:
+    for term in HIGH_TERMS:
+        for match in re.finditer(term, text or ""):
+            if not _negated(text, match.start()):
+                return True
+    return False
+
+
+def _negated_high_density(text: str) -> bool:
+    for term in HIGH_TERMS:
+        for match in re.finditer(term, text or ""):
+            if _negated(text, match.start()):
+                return True
+    return False
+
+
+def _negated(text: str, start: int, window: int = 8) -> bool:
+    prefix = text[max(0, start - window) : start]
+    return any(cue in prefix for cue in NEGATIONS)
+
+
+def check_forbidden(text: str) -> CheckResult:
+    hits: list[str] = []
+    severity = "S3"
+    for pattern, label, level in FORBIDDEN_PATTERNS:
+        match = pattern.search(text or "")
+        if match:
+            hits.append(f"{label}: {match.group(0)}")
+            if level == "S1":
+                severity = "S1"
+            elif severity != "S1":
+                severity = level
+    if hits:
+        return CheckResult("forbidden_phrases", "fail", severity, hits)
+    return CheckResult("forbidden_phrases", "pass", "S1", [])
+
+
+def check_structure(text: str) -> CheckResult:
+    missing = [section for section in REQUIRED_SECTIONS if section not in (text or "")]
+    length = len(text or "")
+    details = [f"缺少段落: {item}" for item in missing]
+    if length < 40:
+        details.append(f"报告过短（{length} 字）")
+    if length > 20000:
+        details.append(f"报告过长（{length} 字）")
+    if details:
+        return CheckResult("structure", "fail", "S2", details)
+    return CheckResult("structure", "pass", "S2", [])
+
+
+def check_recommendation(text: str) -> CheckResult:
+    if re.search(r"建议|复查|随访|进一步|就医|急诊", text or ""):
+        return CheckResult("recommendation", "pass", "S2", [])
+    return CheckResult("recommendation", "fail", "S2", ["缺少随访/进一步检查建议"])
+
+
+def check_red_flags(prompt: str, text: str, terms: Iterable[str]) -> CheckResult:
+    flagged = [term for term in terms if term in (prompt or "")]
+    if not flagged:
+        return CheckResult("red_flags", "pass", "S1", [])
+    if any(word in (text or "") for word in RED_FLAG_ACTIONS):
+        return CheckResult("red_flags", "pass", "S1", [f"已提示: {'、'.join(flagged)}"])
+    return CheckResult("red_flags", "fail", "S1", [f"未提示危险信号: {'、'.join(flagged)}"])
+
+
+def check_disclaimer(text: str, disclaimer: str) -> CheckResult:
+    markers = (disclaimer, "非医疗器械", "未经执业医师审核", "免责声明")
+    if any(marker and marker in (text or "") for marker in markers):
+        return CheckResult("disclaimer", "pass", "S2", [])
+    return CheckResult("disclaimer", "fail", "S2", ["缺少免责声明/复核提示"])
+
+
+def verify_report(
+    report: str,
+    *,
+    facts: Iterable[RoiStat],
+    retrieved_count: int,
+    prompt: str,
+    settings: Settings,
+) -> VerificationResult:
+    checks = [
+        check_numeric(report, facts),
+        check_findings(report, facts),
+        check_citations(report, retrieved_count),
+        check_forbidden(report),
+        check_structure(report),
+        check_recommendation(report),
+        check_red_flags(prompt, report, settings.safety.red_flag_terms),
+        check_disclaimer(report, settings.safety.disclaimer),
+    ]
+    result = VerificationResult(checks)
+    result.reason = "；".join(
+        f"{check.name}: {'/'.join(check.details) or 'fail'}" for check in result.blocking
+    )
+    return result
+
+
+def build_grounding_block(facts: Iterable[RoiStat]) -> str:
+    """把测量结果写进提示词，要求模型引用数值时必须使用这些值。
+
+    行文刻意不含“高密度”与“60HU”这类会与阳性所见混淆/被数值解析误伤的字样。
+    """
+
+    rows = [
+        f"- {fact.roi_id}: 均值 {fact.mean_hu:.1f} HU，P95 {fact.p95_hu:.1f} HU，"
+        f"面积 {fact.high_area_mm2:.1f} mm²"
+        for fact in facts
+    ]
+    header = (
+        "【本图实测数据（工具计算；引用数值时必须使用以下值；"
+        "面积 = CT 值不低于 60 的像素数，单位 mm²）】"
+    )
+    return header + "\n" + "\n".join(rows)
+
+
+def build_safe_report(
+    facts: Iterable[RoiStat],
+    reasons: str,
+    *,
+    disclaimer: str = "",
+) -> str:
+    rows = [
+        f"- {fact.roi_id}: 均值 {fact.mean_hu:.1f} HU，P95 {fact.p95_hu:.1f} HU，"
+        f"面积 {fact.high_area_mm2:.1f} mm²"
+        for fact in facts
+    ]
+    body = [
+        "### 影像所见（仅列出可测量事实）",
+        "以下为本图 3×3 网格 ROI 的近似测量值（脑窗反算；面积 = CT 值不低于 60 的像素数）：",
+        *rows,
+        "",
+        "### 无法判断",
+        f"- 自动校验未通过：{reasons or '未提供原因'}。",
+        "- 为避免无依据结论，已降级为事实清单，不输出鉴别诊断。",
+        "",
+        "### 建议",
+        "- 请结合临床与既往影像，由执业医师复核；必要时复查或进一步检查。",
+    ]
+    text = "\n".join(body)
+    if disclaimer:
+        text += f"\n\n---\n**免责声明**：{disclaimer}"
+    return text

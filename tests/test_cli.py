@@ -9,7 +9,7 @@ from medvlm.cli import main
 from medvlm.config import PROJECT_ROOT
 
 SEED_KB = PROJECT_ROOT / "data" / "kb" / "seed_kb.jsonl"
-SAMPLE_IMAGE = PROJECT_ROOT / "data" / "samples" / "synthetic_ct.jpg"
+SAMPLE_IMAGE = PROJECT_ROOT / "data" / "eval" / "hallucination" / "images" / "syn-abn-001.png"
 EVAL_SET = PROJECT_ROOT / "data" / "eval" / "sample_eval.jsonl"
 
 

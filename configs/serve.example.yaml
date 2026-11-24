@@ -39,6 +39,7 @@ server:
 safety:
   append_disclaimer: true
   require_review_notice: true
+  verify_enabled: true        # 质量闸门 + 规则校验 + safe_mode
 
 log_level: INFO
 seed: 42

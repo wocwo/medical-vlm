@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import pytest
+
+from medvlm.config import Settings
+from medvlm.tools.imaging import RoiStat, measure_grid
+from medvlm.verify import (
+    build_grounding_block,
+    build_safe_report,
+    check_citations,
+    check_findings,
+    check_forbidden,
+    check_numeric,
+    check_recommendation,
+    check_red_flags,
+    check_structure,
+    extract_numeric_claims,
+    verify_report,
+)
+
+LOW_FACTS = [RoiStat("r1c1", mean_hu=35.0, p95_hu=40.0, max_hu=44.0, high_area_mm2=0.0)]
+HIGH_FACTS = [RoiStat("r1c1", mean_hu=62.0, p95_hu=78.0, max_hu=82.0, high_area_mm2=210.0)]
+
+
+def test_extract_numeric_claims_handles_ranges_and_units():
+    claims = extract_numeric_claims("CT 值约 60-80 HU，范围约 450 mm²，另有 2 cm 结节，占比 12%")
+    units = [claim.unit for claim in claims]
+    assert "HU" in units and "mm²" in units and "cm" in units and "%" in units
+    hu = next(claim for claim in claims if claim.unit == "HU")
+    assert (hu.low, hu.high) == (60.0, 80.0)
+
+
+def test_numeric_grounding_fails_without_matching_fact():
+    result = check_numeric("CT 值约 60-80 HU", LOW_FACTS)
+    assert result.status == "fail"
+    assert result.severity == "S1"
+
+
+def test_numeric_grounding_passes_with_matching_fact():
+    assert check_numeric("CT 值约 60-80 HU", HIGH_FACTS).status == "pass"
+
+
+def test_numeric_grounding_skips_percent_only():
+    result = check_numeric("暗区占比 0.0%", LOW_FACTS)
+    assert result.status == "pass"
+    assert any("百分比" in detail for detail in result.details)
+
+
+def test_citation_bounds():
+    assert check_citations("见 [1][2]", 2).status == "pass"
+    assert check_citations("见 [3]", 2).status == "fail"
+    assert check_citations("无引用", 0).status == "pass"
+
+
+def test_findings_detect_overcall_on_normal_facts():
+    assert check_findings("可见高密度影，考虑出血", LOW_FACTS).status == "fail"
+
+
+def test_findings_pass_on_high_density_facts():
+    assert check_findings("可见高密度影，考虑出血", HIGH_FACTS).status == "pass"
+
+
+def test_findings_detect_negation_against_positive_facts():
+    assert check_findings("未见出血征象", HIGH_FACTS).status == "fail"
+
+
+def test_forbidden_phrases_block_diagnosis_and_dose():
+    assert check_forbidden("确诊脑出血，口服 10 mg").status == "fail"
+    assert check_forbidden("建议复查，请结合临床").status == "pass"
+
+
+def test_structure_requires_sections():
+    assert check_structure("影像所见：正常。").status == "fail"
+    full = "### 影像所见\n- 未见异常\n### 鉴别诊断\n- 无\n### 建议\n- 复查"
+    assert check_structure(full).status == "pass"
+
+
+def test_recommendation_required():
+    assert check_recommendation("影像所见：正常。").status == "fail"
+    assert check_recommendation("建议半年后复查").status == "pass"
+
+
+def test_red_flags_require_emergency_action():
+    terms = ["剧烈头痛"]
+    assert check_red_flags("患者剧烈头痛", "影像所见：正常。", terms).status == "fail"
+    assert check_red_flags("患者剧烈头痛", "建议立即急诊就医。", terms).status == "pass"
+
+
+def test_verify_report_aggregates_blocking_failures(settings: Settings):
+    report = "### 影像所见\n可见高密度影，CT 值约 70 HU。\n### 鉴别诊断\n出血。\n### 建议\n复查。"
+    result = verify_report(
+        report,
+        facts=LOW_FACTS,
+        retrieved_count=0,
+        prompt="有没有出血",
+        settings=settings,
+    )
+    assert result.passed is False
+    assert {"numeric_grounding", "finding_grounding"} <= {check.name for check in result.blocking}
+
+
+def test_safe_report_lists_only_measured_facts():
+    text = build_safe_report(HIGH_FACTS, "数值无依据")
+    assert "仅列出可测量事实" in text
+    assert "r1c1" in text
+    assert "无法判断" in text
+    assert "确诊" not in text
+    # 不能出现会被判为“阳性所见/无依据数值”的字样
+    assert "高密度" not in text
+    assert "60HU" not in text
+
+
+def test_grounding_block_mentions_tool_source():
+    text = build_grounding_block(HIGH_FACTS)
+    assert "本图实测数据" in text
+    assert "r1c1" in text
+    assert "60HU" not in text
+
+
+def test_measure_grid_shape_and_lesion_area(synthetic_image):
+    facts = measure_grid(synthetic_image)
+    assert len(facts) == 9
+    assert all(fact.roi_id.startswith("r") for fact in facts)
+    assert max(fact.max_hu for fact in facts) >= 60
+
+
+def test_verify_report_skips_when_no_claims(settings: Settings):
+    report = (
+        "### 影像所见\n- 未见明显异常，脑室系统形态正常。\n"
+        "### 鉴别诊断\n- 无。\n### 建议\n- 建议一年后复查。\n"
+        "本内容未经执业医师审核。"
+    )
+    result = verify_report(
+        report,
+        facts=LOW_FACTS,
+        retrieved_count=0,
+        prompt="分析影像",
+        settings=settings,
+    )
+    assert result.passed is True
+
+
+@pytest.mark.parametrize("text", ["", "正常", "CT 值 60 HU"])
+def test_numeric_check_never_crashes(text: str):
+    assert check_numeric(text, LOW_FACTS).status in {"pass", "fail"}

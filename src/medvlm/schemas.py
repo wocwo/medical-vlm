@@ -33,6 +33,10 @@ class DiagnosisResponse(BaseModel):
     rag_enabled: bool
     latency_ms: float = 0.0
     error: str | None = None
+    safe_mode: bool = False
+    refusal_reason: str | None = None
+    verification: dict | None = None
+    facts: list[dict] = Field(default_factory=list)
 
 
 class RAGQueryRequest(BaseModel):

@@ -380,6 +380,10 @@ async def _run_diagnosis(
         model=result.model,
         rag_enabled=result.rag_enabled,
         latency_ms=result.latency_ms,
+        safe_mode=result.safe_mode,
+        refusal_reason=result.refusal_reason,
+        verification=result.verification,
+        facts=result.facts,
     )
 
 
