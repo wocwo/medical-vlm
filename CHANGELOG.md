@@ -1,5 +1,36 @@
 # 变更记录
 
+## 0.2.2 — GPU 量化 + 部署体检
+
+在同一台 4 GB 显存笔记本上补做 CUDA 版 torch，实测 bf16 / 8-bit / 4-bit 三档量化。
+
+### 新增
+
+- `configs/serve.local-gpu.yaml`：4-bit GPU 配置（256²、128 token、并发 1）。
+- `medvlm doctor`：部署前体检（Python / torch / CUDA / 显存预算 / 模型文件 / 索引 / 磁盘），
+  未通过退出码 2；显存需求按权重体积 × 量化比例估算。
+- `docs/quantization.md`：量化对照数据、Windows DLL 坑、离线安装与真机部署 10 步。
+- `src/medvlm/_bootstrap.py`：Windows 上预加载 `c10.dll`（`winmode=8`），
+  绕过 PATH 中 Anaconda/CUDA 旧 DLL 导致的 `WinError 1114`。
+
+### 实测（Qwen2-VL-2B，同图同提示）
+
+| 模式 | 加载 | 显存 | 第 2 次生成 |
+| --- | --- | --- | --- |
+| 4-bit | 10.6 s | 1.42 GB | 0.75 s |
+| 8-bit | 7.9 s | 2.32 GB | 2.56 s |
+| bf16 | 7.1 s | 4.12 GB（>物理 4 GB，驱动分页） | 2.36 s |
+| CPU bf16 | 6.1 s | 4.47 GB RAM | ~1 tok/s |
+
+4-bit 端到端（含 RAG）5.4 s，相比 CPU 的 33.8 s 约 6 倍。
+
+### 修复
+
+| 位置 | 问题 | 现在 |
+| --- | --- | --- |
+| `config.py` | YAML 里的 `null` 被 `_coerce` 转成字符串 `"None"`，导致 `adapter_path` 误加载 LoRA | `None` 原样保留，并加回归测试 |
+| `models/qwen.py` | 先导入 transformers 会提前触发 `import torch`，绕过 DLL 预加载 | 先 `import_torch()`，再导入 transformers |
+
 ## 0.2.1 — 真机跑通 + 检索修复
 
 首次在真实权重上跑通（Qwen2-VL-2B，纯 CPU），并把过程中暴露的检索缺陷修掉。

@@ -40,12 +40,18 @@ class QwenVLModel:
         self._lock = threading.Lock()
 
         try:
-            import torch
+            from medvlm._bootstrap import import_torch
+
+            # 必须先导入 torch：transformers 内部也会 import torch，
+            # 顺序反了会绕过 Windows DLL 预加载逻辑。
+            torch = import_torch()
             from transformers import AutoProcessor
         except ImportError as exc:  # pragma: no cover - 取决于环境
             raise ImportError(
                 "真实模型推理需要 torch/transformers：pip install 'medvlm[vl]'"
             ) from exc
+        except OSError as exc:  # pragma: no cover - Windows DLL 问题
+            raise RuntimeError(f"torch 加载失败: {exc}") from exc
 
         self._torch = torch
         if settings.quantization != "none" and not torch.cuda.is_available():

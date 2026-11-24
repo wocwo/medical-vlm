@@ -35,6 +35,15 @@ def test_yaml_overrides_defaults(tmp_path: Path):
     assert settings.server.cors_origins == ["http://localhost:3000"]
 
 
+def test_yaml_null_stays_none(tmp_path: Path):
+    config = tmp_path / "serve.yaml"
+    config.write_text(
+        yaml.safe_dump({"model": {"backend": "mock", "adapter_path": None}}), encoding="utf-8"
+    )
+    settings = Settings.load(config, env={})
+    assert settings.model.adapter_path is None
+
+
 def test_env_overrides_yaml(tmp_path: Path):
     config = tmp_path / "serve.yaml"
     config.write_text(yaml.safe_dump({"rag": {"top_k": 2}}), encoding="utf-8")

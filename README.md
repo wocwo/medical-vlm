@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-113%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-122%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
-python -m pytest                 # 113 passed（7 个表单相关用例在缺 python-multipart 时跳过）
+python -m pytest                 # 122 passed（7 个表单相关用例在缺 python-multipart 时跳过）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -50,25 +50,28 @@ curl -s localhost:8080/diagnose/json \
 > Windows 提示：控制台默认 GBK 会让中文日志显示为乱码，可先执行 `chcp 65001`，
 > 或设置 `set PYTHONUTF8=1`。这只影响显示，不影响功能。
 
-## 本机已实测（纯 CPU，无 GPU）
+## 本机已实测（4 GB 显存笔记本）
 
-在一台 4 GB 显存笔记本上用 **Qwen2-VL-2B + CPU** 跑通了真实推理（权重放在 D 盘）：
+同一台机器上跑了 CPU 与 GPU 两条路径（权重放在 D 盘）：
 
-| 指标 | 实测值 |
-| --- | --- |
-| 模型加载 | 6.1 s / 9.7 s |
-| 生成速度 | 约 1.0-1.9 token/s（256² 输入） |
-| 单例端到端 | 33.8 s（含 RAG）；HTTP 38.3-53.7 s |
-| 进程内存 | 4.47 GB |
-| 视觉能力 | 能正确描述合成图「灰色圆圈里有白色小圆」 |
-| 已知风险 | 开 RAG 后把资料里的「CT 值 60-80 HU」搬到图上并断言出血 |
+| 指标 | CPU bf16 | **GPU 4-bit** |
+| --- | --- | --- |
+| 模型加载 | 6.1-9.7 s | 10.6 s（含量化） |
+| 生成速度 | 约 1 token/s | **0.75 s / 短答**（约 20+ token/s） |
+| 单例端到端（含 RAG） | 33.8 s | **5.4 s** |
+| 显存 / 内存 | 4.47 GB RAM | **1.42-1.69 GB VRAM** |
+| 视觉能力 | 能描述合成图「灰色圆圈里有白色小圆」 | 同样能，措辞更简 |
+| 已知风险 | 开 RAG 后把资料里的「CT 值 60-80 HU」搬到图上并断言出血 | 同左（与量化无关） |
 
-完整记录（含失败案例与未验证项）见 [docs/model-card.md](docs/model-card.md)。
-本机复现：
+量化对照（同图同提示）：4-bit 1.42 GB / 8-bit 2.32 GB / bf16 4.12 GB（超过物理显存，靠驱动分页）。
+完整数据、Windows `c10.dll` 坑、离线部署与体检步骤见
+[docs/quantization.md](docs/quantization.md)；CPU 基线与失败案例见
+[docs/model-card.md](docs/model-card.md)。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup_local.ps1   # 建 D 盘 venv + 下权重
-D:\medvlm-venv\Scripts\python.exe -m medvlm serve --config configs\serve.local-cpu.yaml
+D:\medvlm-venv\Scripts\python.exe -m medvlm doctor --config configs\serve.local-gpu.yaml
+D:\medvlm-venv\Scripts\python.exe -m medvlm serve --config configs\serve.local-gpu.yaml
 ```
 
 ## 接入真实模型（有 GPU 时）

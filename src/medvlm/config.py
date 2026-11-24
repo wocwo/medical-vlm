@@ -269,6 +269,10 @@ def _apply_env(settings: Settings, env: Mapping[str, str]) -> None:
 def _coerce(value: Any, like: Any) -> Any:
     """按目标字段的“当前值类型”做转换，避免引入额外的 pydantic-settings 依赖。"""
 
+    if value is None:
+        # YAML 里的 null 必须保持 None，不能变成字符串 "None"
+        return None
+
     annotation = type(like) if like is not None else str
     if isinstance(value, str):
         stripped = value.strip()

@@ -106,6 +106,10 @@ def build_parser() -> argparse.ArgumentParser:
     deid.add_argument("--input", required=True)
     deid.add_argument("--output", required=True)
 
+    subparsers.add_parser(
+        "doctor", parents=[common, model_group, rag_group], help="部署前体检：环境/显存/模型/索引"
+    )
+
     return parser
 
 
@@ -126,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         "rag-query": _cmd_rag_query,
         "evaluate": _cmd_evaluate,
         "deid": _cmd_deid,
+        "doctor": _cmd_doctor,
     }
     try:
         return handlers[args.command](args, settings)
@@ -285,6 +290,20 @@ def _cmd_deid(args: argparse.Namespace, settings: Settings) -> int:
     removed = anonymized_copy(args.input, args.output)
     print(f"已生成去标识化副本: {args.output}")
     print(f"移除 PHI 字段 {len(removed)} 个: {', '.join(removed) if removed else '(无)'}")
+    return 0
+
+
+def _cmd_doctor(args: argparse.Namespace, settings: Settings) -> int:
+    from medvlm.doctor import collect
+
+    checks = collect(settings)
+    for check in checks:
+        print(check.render())
+    failed = [check for check in checks if not check.ok]
+    if failed:
+        print(f"\n{len(failed)} 项未通过，请按提示修复后再启动服务。")
+        return 2
+    print("\n体检通过，可以启动服务。")
     return 0
 
 
