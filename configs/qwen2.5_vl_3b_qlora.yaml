@@ -5,8 +5,8 @@ model_name_or_path: models/pretrained/Qwen/Qwen2.5-VL-3B-Instruct
 template: qwen2_vl
 
 dataset_dir: data/processed
-dataset: train
-val_dataset: val
+dataset: medvlm_train
+val_dataset: medvlm_val
 cutoff_len: 2048
 
 stage: sft
@@ -40,6 +40,7 @@ output_dir: outputs/qwen2.5-vl-3b-medical-qlora
 logging_steps: 10
 save_steps: 500
 eval_steps: 500
+eval_strategy: steps
 
 bf16: true
 gradient_checkpointing: true

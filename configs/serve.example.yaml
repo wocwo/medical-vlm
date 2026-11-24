@@ -1,0 +1,44 @@
+# MedVLM 服务配置示例：复制为 configs/serve.yaml 后按需修改。
+# 优先级：默认值 < 本文件 < 环境变量（MEDVLM_<SECTION>_<FIELD>）。
+
+model:
+  backend: mock                 # mock 用于链路联调；真实推理改为 qwen2_5_vl
+  name_or_path: Qwen/Qwen2.5-VL-3B-Instruct
+  adapter_path: null
+  dtype: bfloat16
+  device_map: auto
+  quantization: none            # 4bit / 8bit 需要 CUDA
+  max_new_tokens: 512
+  temperature: 0.3
+  top_p: 0.9
+  do_sample: false              # 医疗场景默认贪心解码，减少随机性
+  max_image_pixels: 25000000
+
+rag:
+  enabled: true
+  index_dir: data/index/seed
+  kb_path: data/kb/seed_kb.jsonl
+  embedding_model: hashing      # 生产可换 BAAI/bge-small-zh-v1.5（需 medvlm[embed]）
+  embedding_dim: 2048
+  top_k: 3
+  min_score: 0.15
+  hybrid_alpha: 0.5             # 0=纯向量，1=纯词面覆盖
+  max_context_chars: 2400
+  max_excerpt_chars: 600
+  auto_build_index: true
+
+server:
+  host: 127.0.0.1
+  port: 8080
+  cors_origins: []              # 例如 ["http://localhost:3000"]
+  api_key: null                 # 设置后所有业务接口需带 X-API-Key
+  max_upload_mb: 10
+  concurrency: 2                # 同时进行的生成任务数上限
+  request_timeout_s: 180
+
+safety:
+  append_disclaimer: true
+  require_review_notice: true
+
+log_level: INFO
+seed: 42

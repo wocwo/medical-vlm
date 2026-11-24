@@ -1,49 +1,43 @@
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
 .Python
 build/
-develop-eggs/
 dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-
-# 虚拟环境
+.venv/
 venv/
 ENV/
-env/
-.venv
 
-# IDE
+# 测试与工具缓存
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+
+# IDE / 系统文件
 .vscode/
 .idea/
 *.swp
-*.swo
-*~
+.DS_Store
+Thumbs.db
 
-# 模型和数据 (大文件)
+# 模型与数据（大文件不入库）
 models/pretrained/*
 models/merged/*
 !models/pretrained/.gitkeep
 !models/merged/.gitkeep
-
 data/raw/*
 data/processed/*
 data/cache/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+
+# 生成的向量索引与评估报告
+data/index/
+reports/
 
 # 训练输出
 outputs/
@@ -53,24 +47,12 @@ checkpoints/
 *.pth
 *.bin
 *.safetensors
-
-# TensorBoard
 runs/
-
-# WandB
 wandb/
-
-# Jupyter
-.ipynb_checkpoints/
-*.ipynb
 
 # 环境配置
 .env
 .env.local
-
-# 系统文件
-.DS_Store
-Thumbs.db
 
 # 临时文件
 *.log

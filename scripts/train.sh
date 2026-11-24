@@ -81,8 +81,8 @@ if [ $? -eq 0 ]; then
     echo ""
     echo "下一步操作:"
     echo "  1. 查看训练日志: tensorboard --logdir=$OUTPUT_DIR"
-    echo "  2. 运行推理测试: python inference/api.py --model_path $OUTPUT_DIR"
-    echo "  3. 启动Web界面: python inference/gradio_app.py --model_path $OUTPUT_DIR"
+    echo "  2. 启动推理服务: python -m medvlm serve --backend qwen2_5_vl --model-path $OUTPUT_DIR --adapter-path $OUTPUT_DIR"
+    echo "  3. 运行评估:     python -m medvlm evaluate --backend qwen2_5_vl --model-path $OUTPUT_DIR --dataset data/eval/sample_eval.jsonl"
 else
     echo -e "${RED}训练失败，请检查错误信息${NC}"
     exit 1

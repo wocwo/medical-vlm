@@ -1,0 +1,43 @@
+services:
+  medvlm:
+    build: .
+    image: medvlm:0.2.0
+    ports:
+      - "8080:8080"
+    environment:
+      MEDVLM_MODEL_BACKEND: mock          # 改成 qwen2_5_vl 并使用 GPU profile
+      MEDVLM_RAG_ENABLED: "true"
+      MEDVLM_RAG_INDEX_DIR: data/index/seed
+      MEDVLM_LOG_LEVEL: INFO
+    volumes:
+      - ./data:/app/data
+      - ./configs:/app/configs:ro
+    restart: unless-stopped
+
+  # 真实模型推理示例（需要 NVIDIA Container Toolkit）：
+  # docker compose --profile gpu up --build
+  medvlm-gpu:
+    profiles: ["gpu"]
+    build:
+      context: .
+      args:
+        BASE_IMAGE: pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
+        EXTRAS: "[vl,embed]"
+    image: medvlm:0.2.0-gpu
+    ports:
+      - "8081:8080"
+    environment:
+      MEDVLM_MODEL_BACKEND: qwen2_5_vl
+      MEDVLM_MODEL_NAME_OR_PATH: /models/Qwen2.5-VL-3B-Instruct
+      MEDVLM_MODEL_QUANTIZATION: 4bit
+      MEDVLM_RAG_INDEX_DIR: data/index/seed
+    volumes:
+      - ./data:/app/data
+      - ./models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

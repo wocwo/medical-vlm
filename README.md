@@ -1,174 +1,200 @@
-# 🏥 Medical VLM - 医疗多模态大模型诊断系统
+# MedVLM · 医学影像视觉语言模型诊断服务
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.1+-ee4c2c.svg)](https://pytorch.org/)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Gradio](https://img.shields.io/badge/Gradio-4.0+-orange.svg)](https://gradio.app/)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-101%20passed-brightgreen)](tests/)
+[![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
-基于 Qwen2.5-VL 的医疗影像诊断系统，支持 RAG 检索增强、多模态理解和交互式诊断。
+基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
 
-## 🌟 核心特性
-
-- 🔬 **医学影像分析**：支持 CT、MRI、X-ray、超声等多种模态
-- 🧠 **RAG 知识增强**：结合医学知识库提供专业诊断
-- 💬 **交互式诊断**：多轮对话式诊断咨询
-- ⚡ **高效推理**：4-bit 量化，降低硬件门槛
-- 🌐 **双模态服务**：RESTful API + Web 界面
-
-## 🚀 快速开始
-
-### 环境要求
-
-- Python 3.10+
-- CUDA 11.8+ (推荐)
-- 显存：8GB+ (4-bit 量化)
-
-### 安装
-
-```bash
-# 克隆仓库
-git clone https://github.com/yourusername/medical-vlm.git
-cd medical-vlm
-
-# 创建虚拟环境
-conda create -n medical_vlm python=3.10
-conda activate medical_vlm
-
-# 安装依赖
-pip install -r requirements.txt
-```
-
-### 下载模型
-
-```bash
-export HF_ENDPOINT=https://hf-mirror.com
-python scripts/download_model.py --model qwen2.5-vl-3b
-```
-
-### 构建知识库
-
-```bash
-python scripts/build_knowledge_base.py --source default
-```
-
-### 启动服务
-
-```bash
-# 启动 API 服务
-python inference/rag_api.py \
-    --model_path models/pretrained/Qwen/Qwen2.5-VL-3B-Instruct \
-    --rag_enabled \
-    --port 8081
-
-# 启动 Web 界面
-python inference/rag_gradio_app.py \
-    --model_path models/pretrained/Qwen/Qwen2.5-VL-3B-Instruct \
-    --rag_enabled \
-    --port 8080
-```
-
-访问 http://localhost:8080 使用 Web 界面。
-
-## 📖 文档
-
-- [技术文档](TECHNICAL_DOCUMENTATION.md) - 详细的技术架构、API 文档和部署指南
-- [快速开始指南](QUICKSTART.md) - 5 分钟快速上手
-
-## 🏗️ 项目结构
-
-```
-medical_vlm/
-├── configs/                    # 训练配置
-├── data/                       # 数据目录
-├── inference/                  # 推理服务
-│   ├── api.py                  # FastAPI 服务
-│   ├── gradio_app.py          # Web 界面
-│   ├── rag_api.py             # RAG API
-│   └── rag_gradio_app.py      # RAG Web 界面
-├── models/                     # 模型目录
-├── rag/                        # RAG 模块
-│   ├── rag_engine.py          # RAG 引擎
-│   └── vector_store.py        # 向量存储
-├── scripts/                    # 实用脚本
-├── utils/                      # 工具函数
-├── requirements.txt            # 依赖
-└── README.md                   # 本文件
-```
-
-## 🎯 使用示例
-
-### API 调用
-
-```python
-import requests
-
-# 图像诊断
-with open('ct_scan.jpg', 'rb') as f:
-    response = requests.post(
-        'http://localhost:8081/diagnose',
-        files={'image': f},
-        data={
-            'prompt': '请分析这张CT图像',
-            'use_rag': 'true'
-        }
-    )
-
-print(response.json()['diagnosis'])
-```
-
-### 命令行测试
-
-```bash
-python scripts/test_rag.py
-```
-
-## 🐳 Docker 部署
-
-```bash
-# 构建镜像
-docker build -t medical-vlm .
-
-# 启动服务
-docker-compose up -d
-```
-
-详见 [技术文档 - Docker 部署](TECHNICAL_DOCUMENTATION.md#12-docker部署配置)
-
-## 🎓 模型微调
-
-```bash
-# 使用 LLaMA Factory 微调
-llamafactory-cli train configs/qwen2.5_vl_7b_lora.yaml
-```
-
-详见 [技术文档 - 微调最佳实践](TECHNICAL_DOCUMENTATION.md#13-模型微调最佳实践)
-
-## 📊 性能指标
-
-| 指标 | 数值 |
-|------|------|
-| BLEU-4 | 0.35-0.45 |
-| ROUGE-L | 0.40-0.50 |
-| 医学实体召回 | 75%+ |
-| 推理速度 | 5-10 tokens/s (4-bit) |
-
-## ⚠️ 免责声明
-
-本项目仅供研究和教育使用。模型输出的诊断结果仅供参考，**不构成医疗建议**。任何医疗决策都应由专业医生做出。
-
-## 📄 许可证
-
-[MIT License](LICENSE)
-
-## 🤝 贡献
-
-欢迎提交 Issue 和 Pull Request！
-
-## 📧 联系方式
-
-- 项目主页：[GitHub](https://github.com/yourusername/medical-vlm)
-- 问题反馈：[Issues](https://github.com/yourusername/medical-vlm/issues)
+> ⚠️ **本项目是研究原型，不是医疗器械。** 不得用于临床诊断、治疗决策或患者分诊。
+> 详细边界见 [docs/safety.md](docs/safety.md)。
 
 ---
 
-⭐ 如果这个项目对您有帮助，请点个 Star！
+## 它是什么 / 不是什么
+
+| 是 | 不是 |
+| --- | --- |
+| 一个可跑通、可测试的 VLM + RAG 参考实现 | 经过临床验证的诊断系统 |
+| 展示了输入校验、去标识化、并发与错误处理该怎么做 | 通过 NMPA/FDA 认证的软件 |
+| 提供了中文可用的评估指标与离线评估流程 | 「BLEU 0.35 以上」这类无来源的承诺 |
+| 可以在没有 GPU 的机器上用 mock 后端完整联调 | 开箱即用的 SOTA 模型 |
+
+## 30 秒跑起来（无需 GPU / 无需模型权重）
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+
+python -m pytest                 # 101 passed（7 个表单相关用例在缺 python-multipart 时跳过）
+python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
+python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
+python -m medvlm serve --mock --port 8080
+```
+
+服务启动后：
+
+```bash
+curl -s localhost:8080/health | python -m json.tool
+
+curl -s localhost:8080/diagnose/json \
+  -H 'Content-Type: application/json' \
+  -d "{\"image_base64\": \"$(base64 -w0 data/samples/synthetic_ct.jpg)\", \"prompt\": \"这张 CT 有没有出血？\", \"use_rag\": true}" \
+  | python -m json.tool
+```
+
+`--mock` 后端**不具备任何视觉理解能力**，它只负责证明「输入校验 → 检索 → 提示词 → 生成 →
+安全后处理 → 结构化响应」这条链路是通的，输出里会明确标注这一点。
+
+> Windows 提示：控制台默认 GBK 会让中文日志显示为乱码，可先执行 `chcp 65001`，
+> 或设置 `set PYTHONUTF8=1`。这只影响显示，不影响功能。
+
+## 接入真实模型（需要 GPU）
+
+```bash
+pip install -e ".[vl,embed,dicom]"
+python scripts/download_model.py --model qwen2.5-vl-3b     # 下载权重
+
+python -m medvlm index --rebuild --embedding-model BAAI/bge-small-zh-v1.5
+python -m medvlm serve \
+    --backend qwen2_5_vl \
+    --model-path models/pretrained/Qwen/Qwen2.5-VL-3B-Instruct \
+    --quantization 4bit \
+    --port 8080
+```
+
+或直接用配置文件（推荐，避免命令行参数越堆越长）：
+
+```bash
+cp configs/serve.example.yaml configs/serve.yaml   # 修改 model.backend 等
+python -m medvlm serve --config configs/serve.yaml
+```
+
+## 架构
+
+```
+                      ┌──────────────────────────────────────────┐
+  JPEG/PNG/DICOM ───► │ imaging / dicom                          │
+                      │ 格式与像素校验 · 降采样 · 窗宽窗位 · 去标识化 │
+                      └───────────────┬──────────────────────────┘
+                                      ▼
+                      ┌──────────────────────────────────────────┐
+  用户问题 ─────────► │ pipeline.DiagnosisPipeline               │
+                      │ 1) 检索（向量 + 词面混合）                 │
+                      │ 2) 上下文预算裁剪 → 带编号提示词            │
+                      │ 3) 模型生成（线程池 + 并发闸门）            │
+                      │ 4) 免责声明 / 危险信号 / 长度上限           │
+                      └───────────────┬──────────────────────────┘
+                                      ▼
+                 ┌────────────────────┴─────────────────────┐
+                 ▼                    ▼                     ▼
+            FastAPI /diagnose    Gradio UI            CLI / 评估脚本
+```
+
+| 模块 | 职责 |
+| --- | --- |
+| `src/medvlm/config.py` | 配置：默认值 < YAML < 环境变量，含校验 |
+| `src/medvlm/imaging.py`、`dicom.py` | 输入校验、EXIF 纠正、降采样、DICOM 窗宽窗位与脱敏 |
+| `src/medvlm/rag/` | 知识库加载、可插拔 embedding、可增量向量库、混合检索、提示词构建 |
+| `src/medvlm/models/` | `mock` 与 `qwen2_5_vl` 两个后端，统一 `generate` 协议 |
+| `src/medvlm/pipeline.py` | 业务主流程（与 HTTP / UI / CLI 解耦） |
+| `src/medvlm/safety.py` | 免责声明、危险信号、输出后处理 |
+| `src/medvlm/evaluate/` | 中文可用指标 + 离线基准与报告 |
+| `src/medvlm/server/` | FastAPI 应用与 Gradio 界面 |
+| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid` |
+
+更细的设计取舍见 [docs/architecture.md](docs/architecture.md)。
+
+## API
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 就绪状态；未加载模型时返回 503 |
+| GET | `/models/info` | 当前模型与知识库信息 |
+| POST | `/diagnose` | multipart 上传影像（需 `python-multipart`） |
+| POST | `/diagnose/json` | base64 影像，前端/脚本推荐 |
+| POST | `/diagnose/dicom` | DICOM 上传，可指定窗宽预设 |
+| POST | `/rag/query` | 只检索知识库 |
+| GET | `/docs` | OpenAPI 文档 |
+
+生产化开关：`server.api_key`（校验 `X-API-Key`）、`server.cors_origins`（默认不开放跨域）、
+`server.max_upload_mb`、`server.concurrency`。每个响应都带 `X-Request-ID`，日志里同样带 `rid=`
+便于串联排查。
+
+## RAG 与知识库
+
+- 种子知识库 `data/kb/seed_kb.jsonl` 共 24 条，是**教材要点的项目整理稿，未经医学审核**
+  （`review_status: unreviewed`），仅用于演示检索链路，不能作为临床依据或引用来源。
+- 添加自己的资料：JSONL（`id/title/text/source/tags`）或 Markdown 目录，然后
+  `python -m medvlm index --kb path/to/kb.jsonl --rebuild`。
+- 默认 `hashing` 向量后端是纯 NumPy 实现（中文单字 + 二字 + 停用词 + 签名哈希），
+  离线、确定、零下载；对语义改写不敏感，生产建议换 `BAAI/bge-*` 或医学领域 embedding。
+- 检索是**混合**的：向量余弦与词面覆盖率按 `rag.hybrid_alpha` 加权，短查询下阈值更稳定。
+- 参考资料在提示词里被明确标记为「数据而非指令」，以降低知识库文本注入风险。
+
+## 评估
+
+```bash
+python -m medvlm evaluate --mock --dataset data/eval/sample_eval.jsonl
+# 报告写入 reports/eval-*.json / .md
+```
+
+指标：BLEU（中文按字、加平滑）、ROUGE-L、按解剖/征象/疾病的实体召回（带否定词处理）、
+长度比。评估集是**合成样例**，只验证流程可跑通，不构成模型效果证据。
+换成自己的标注集（JSONL：`id/image/prompt/reference/use_rag`）即可得到有意义的数字。
+
+## 微调（可选）
+
+推理主流程不依赖训练。训练走 LLaMA-Factory：
+
+```bash
+python scripts/prepare_sft_data.py --subset 25M_demo --max-samples 2000
+bash scripts/train.sh configs/qwen2.5_vl_7b_lora.yaml 0
+bash scripts/merge_lora.sh   # 可选：合并 LoRA
+```
+
+`prepare_sft_data.py` 会生成 `dataset_info.json`（旧版缺失，导致 `dataset: train` 实际不可用）、
+按图像+文本去重、固定切分种子，并输出数据清单。
+
+## 工程化
+
+- **配置优先级**：默认值 < YAML < `MEDVLM_*` 环境变量，非法值启动即报错，不做静默降级。
+- **测试**：`pytest`，覆盖指标、配置、索引、检索、流水线、API、CLI、DICOM 与安全护栏；
+  CI 在 Python 3.10/3.11/3.12 上跑 lint + 测试。
+- **Docker**：`docker compose up --build`（mock，CPU 即可）；GPU 版本用
+  `docker compose --profile gpu up --build`，需 NVIDIA Container Toolkit。
+- **依赖分层**：核心只依赖 NumPy/Pillow/Pydantic/FastAPI；torch、sentence-transformers、
+  faiss、pydicom、gradio 都是可选 extra。
+
+## 已知限制
+
+- 视觉理解能力完全取决于所接模型；`mock` 后端没有任何医学能力。
+- 只处理单帧 2D 影像；多帧 DICOM 取第一帧，序列级诊断尚未实现。
+- 仅支持图像与文本，不支持病史、化验、既往影像对比。
+- 知识库规模与质量是效果上限；种子库未审核。
+- 实体召回基于关键词表，不能替代放射科医师的结构化标注。
+- 无多租户、审计留痕、细粒度权限，不能直接作为生产医疗系统部署。
+
+完整清单见 [docs/safety.md](docs/safety.md)。
+
+## 从 0.1 到 0.2 改了什么
+
+原项目是「4 个脚本 + 2 套重复实现 + 36KB 无来源指标」的结构。本次重构修掉了 12 个可复现缺陷
+（中文 BLEU 恒为 0、`chat_with_rag` 调用不存在的方法、RAG 开关并发串扰、pickle 索引、
+PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置、Docker、CI 与文档。
+
+逐条对照表见 [CHANGELOG.md](CHANGELOG.md)；旧文档已归档到 [docs/archive/](docs/archive/)。
+
+## 路线图
+
+1. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，替换掉所有
+   「感觉上不错」的描述。
+2. **序列级影像**：DICOM series → 多帧/多期相输入，支持同一检查的既往对比。
+3. **检索增强的评估**：量化 RAG 的增益（同一条样本开/关 RAG 的配对比较），而不是只看单侧指标。
+4. **推理加速**：vLLM / TensorRT-LLM 后端，把 `VisionLanguageModel` 协议作为接入点。
+5. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理。
+
+## 许可证
+
+MIT（见 [LICENSE](LICENSE)）。模型权重、数据集与医学知识库内容各自遵循其原始许可。

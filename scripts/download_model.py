@@ -3,7 +3,6 @@
 下载VLM基础模型
 支持: Qwen2.5-VL, Qwen2-VL, InternVL2 等系列
 """
-import os
 import argparse
 from pathlib import Path
 import subprocess
@@ -171,7 +170,7 @@ def main():
     if source == "auto":
         source = model_info['source']
     
-    print(f"\n开始下载...")
+    print("\n开始下载...")
     Path(args.output_dir).mkdir(parents=True, exist_ok=True)
     
     try:
@@ -191,7 +190,7 @@ def main():
         print("模型下载完成!")
         print("=" * 60)
         print(f"本地路径: {local_path}")
-        print(f"\n训练时请使用此路径作为 model_name_or_path")
+        print("\n训练时请使用此路径作为 model_name_or_path")
         
     except Exception as e:
         print(f"\n下载失败: {e}")

@@ -1,0 +1,3 @@
+{"id": "synthetic-ct-001", "image": "../samples/synthetic_ct.jpg", "prompt": "请分析这张 CT 影像，给出影像所见、鉴别诊断与建议。", "reference": "影像所见：图像为合成示意图，非真实患者影像。中央可见一类圆形高密度区，边界清晰，周围为均匀的中等密度背景，未见明确解剖结构。鉴别诊断：无。建议：接入真实影像与经审核的参考报告后重新评估。", "use_rag": true, "modality": "CT", "note": "合成图，仅用于验证评估链路可跑通，不能作为模型效果证据"}
+{"id": "synthetic-ct-002", "image": "../samples/synthetic_ct.jpg", "prompt": "请只描述这张影像中的客观所见，不要给出诊断。", "reference": "影像所见：合成图像，中央可见一个圆形高密度区域，背景为均匀灰色，无解剖细节。", "use_rag": false, "modality": "CT", "note": "对照：关闭 RAG"}
+{"id": "synthetic-ct-003", "image": "../samples/synthetic_ct.jpg", "prompt": "这张头颅 CT 是否有出血征象？请说明依据。", "reference": "影像所见：图像为合成示意图，无法据此判断是否存在出血。建议：需要真实头颅 CT 图像，并按脑窗（窗宽约 80 HU、窗位约 40 HU）重建后评估。", "use_rag": true, "modality": "CT", "note": "验证危险信号与不确定性表述"}

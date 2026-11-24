@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from medvlm.cli import main
+from medvlm.config import PROJECT_ROOT
+
+SEED_KB = PROJECT_ROOT / "data" / "kb" / "seed_kb.jsonl"
+SAMPLE_IMAGE = PROJECT_ROOT / "data" / "samples" / "synthetic_ct.jpg"
+EVAL_SET = PROJECT_ROOT / "data" / "eval" / "sample_eval.jsonl"
+
+
+def test_version_exits_zero(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--version"])
+    assert excinfo.value.code == 0
+    assert "medvlm" in capsys.readouterr().out
+
+
+def test_build_index_command(tmp_path: Path, capsys):
+    index_dir = tmp_path / "idx"
+    code = main(["index", "--kb", str(SEED_KB), "--index-dir", str(index_dir), "--rebuild"])
+    assert code == 0
+    assert (index_dir / "manifest.json").exists()
+    stats = json.loads(capsys.readouterr().out)
+    assert stats["documents"] >= 20
+
+
+def test_rag_query_command(tmp_path: Path, capsys):
+    index_dir = tmp_path / "idx"
+    assert main(["index", "--kb", str(SEED_KB), "--index-dir", str(index_dir)]) == 0
+    capsys.readouterr()
+    assert main(["rag-query", "--query", "脑出血 CT", "--index-dir", str(index_dir)]) == 0
+    assert "脑出血" in capsys.readouterr().out
+
+
+def test_diagnose_command_json(tmp_path: Path, capsys):
+    index_dir = tmp_path / "idx"
+    assert (
+        main(
+            [
+                "diagnose",
+                "--mock",
+                "--image",
+                str(SAMPLE_IMAGE),
+                "--prompt",
+                "这张 CT 有出血吗",
+                "--index-dir",
+                str(index_dir),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["success"] is True
+    assert "mock" in payload["model"]
+    assert payload["references"]
+
+
+def test_diagnose_command_without_rag(tmp_path: Path, capsys):
+    code = main(
+        [
+            "diagnose",
+            "--mock",
+            "--no-rag",
+            "--image",
+            str(SAMPLE_IMAGE),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["rag_enabled"] is False
+
+
+def test_evaluate_command(tmp_path: Path, capsys):
+    index_dir = tmp_path / "idx"
+    out_dir = tmp_path / "reports"
+    code = main(
+        [
+            "evaluate",
+            "--mock",
+            "--dataset",
+            str(EVAL_SET),
+            "--index-dir",
+            str(index_dir),
+            "--out-dir",
+            str(out_dir),
+        ]
+    )
+    assert code == 0
+    reports = list(out_dir.glob("eval-*.json"))
+    assert reports
+    report = json.loads(reports[0].read_text(encoding="utf-8"))
+    assert report["count"] == 3
+    assert report["failed"] == 0
+    assert "bleu" in report["metrics"]
+
+
+def test_rag_query_rejects_disabled_rag(capsys):
+    code = main(["rag-query", "--query", "脑出血", "--no-rag"])
+    assert code == 2
+
+
+def test_unknown_command_exits():
+    with pytest.raises(SystemExit):
+        main(["nope"])
