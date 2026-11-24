@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "medvlm"
-version = "0.2.0"
+version = "0.2.1"
 description = "医学影像视觉语言模型的检索增强诊断服务（研究原型，非医疗器械）"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "medical-vlm contributors" }]
 keywords = ["medical-imaging", "vlm", "rag", "radiology", "research"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

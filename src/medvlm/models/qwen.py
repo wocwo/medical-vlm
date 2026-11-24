@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 
 from PIL import Image
@@ -68,7 +69,12 @@ class QwenVLModel:
             "quantization_config": quant_config,
         }
         if settings.dtype != "auto":
-            model_kwargs["torch_dtype"] = getattr(torch, _DTYPES[settings.dtype])
+            dtype_value = getattr(torch, _DTYPES[settings.dtype])
+            # transformers>=4.56 用 dtype=，旧版本用 torch_dtype=
+            if _supports_dtype_kwarg():
+                model_kwargs["dtype"] = dtype_value
+            else:
+                model_kwargs["torch_dtype"] = dtype_value
 
         self.processor = AutoProcessor.from_pretrained(
             settings.name_or_path, trust_remote_code=True
@@ -164,6 +170,19 @@ def _load_model_class():
         if candidate is not None:
             return candidate
     return transformers.AutoModel  # 兜底：老版本 transformers
+
+
+def _supports_dtype_kwarg() -> bool:
+    """transformers>=4.56 把 ``torch_dtype`` 改名为 ``dtype``。"""
+
+    try:
+        import transformers
+    except ImportError:  # pragma: no cover
+        return False
+    match = re.match(r"(\d+)\.(\d+)", getattr(transformers, "__version__", ""))
+    if not match:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= (4, 56)
 
 
 def _process_vision_info(messages: list[dict]):

@@ -95,6 +95,19 @@ def test_search_on_empty_store_returns_empty(tmp_path: Path, embedder):
     assert store.search(embedder.encode(["脑"])[0]) == []
 
 
+def test_stale_tokenizer_version_requires_rebuild(tmp_path: Path, documents, embedder):
+    import json
+
+    index_dir = tmp_path / "idx"
+    VectorStore.build(index_dir, documents, embedder)
+    manifest_path = index_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["tokenizer"] = 1
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(IndexMismatchError, match="分词器"):
+        VectorStore.load(index_dir)
+
+
 def test_min_score_filters(tmp_path: Path, documents, embedder):
     store = VectorStore.build(tmp_path / "idx", documents, embedder)
     query = embedder.encode(["完全不相关的内容xyz"])[0]

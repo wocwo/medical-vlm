@@ -1,5 +1,37 @@
 # 变更记录
 
+## 0.2.1 — 真机跑通 + 检索修复
+
+首次在真实权重上跑通（Qwen2-VL-2B，纯 CPU），并把过程中暴露的检索缺陷修掉。
+
+### 新增
+
+- `scripts/fetch_model.py`：ModelScope / hf-mirror 权重下载器，多线程分片 + 断点续传 + 大小校验
+  （实测 ModelScope 约 10-22 MB/s，hf-mirror 约 0.5 MB/s）。
+- `scripts/setup_local.ps1`：Windows 一键建 D 盘 venv、装 CPU 推理栈、下权重。
+- `configs/serve.local-cpu.yaml`：4GB 显存笔记本的 CPU 配置（256²、64 token、并发 1）。
+- `docs/model-card.md`：本机实测数字（加载 6-10s、约 1 tok/s、RSS 4.5GB）与失败案例。
+- `tests/test_retrieval_regression.py`、`tests/test_fetch_model.py`：检索与下载器回归测试（共 112 项通过）。
+- CLI 新增 `--dtype`、`--max-new-tokens`、`--max-image-pixels`。
+
+### 修复
+
+| 位置 | 问题 | 现在 |
+| --- | --- | --- |
+| `rag/embeddings.py` | 标点/空格不打断“相邻”关系，产生 `象请`、`气怎` 这类跨标点假词 | 按字符间隙重置上下文 |
+| `rag/embeddings.py` | 停用字参与组词，产生 `有出`、`张头` 等噪声 | 只有两侧都是实词才组二字词 |
+| `rag/embeddings.py` | 报告套话（征象/显示/说明/表现）拉高无关文档覆盖率 | 加入停用表；`征/象/明/显` 等泛用字也停用 |
+| `rag/store.py` | 长问句里大量知识库没有的词稀释覆盖率 | 覆盖率改为 IDF 加权，未知词按中位 IDF 计入分母 |
+| `models/qwen.py` | transformers≥4.56 弃用 `torch_dtype` | 自动切换 `dtype=` |
+| `pyproject.toml` | `license` 表写法与 license classifier 已被 setuptools 弃用 | 改为 SPDX 字符串 + `license-files` |
+
+### 实测发现（已写入 model-card）
+
+- 视觉通路正常：能准确描述合成图「灰色圆圈里有白色小圆」。
+- **RAG 副作用**：开启检索后，模型把知识库里的「CT 值 60-80 HU」搬到了合成图上，
+  断言「符合出血」。检索结果正确，但模型未区分“资料中的数值”与“本图实测值”。
+  这是当前最需要人工复核与输出校验的风险点。
+
 ## 0.2.0 — 工程化重构
 
 目标：把「看起来像项目」变成「能跑、能测、能审」的项目。核心指标是——

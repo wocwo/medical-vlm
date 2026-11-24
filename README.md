@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-101%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-113%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 
-python -m pytest                 # 101 passed（7 个表单相关用例在缺 python-multipart 时跳过）
+python -m pytest                 # 113 passed（7 个表单相关用例在缺 python-multipart 时跳过）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -50,16 +50,39 @@ curl -s localhost:8080/diagnose/json \
 > Windows 提示：控制台默认 GBK 会让中文日志显示为乱码，可先执行 `chcp 65001`，
 > 或设置 `set PYTHONUTF8=1`。这只影响显示，不影响功能。
 
-## 接入真实模型（需要 GPU）
+## 本机已实测（纯 CPU，无 GPU）
+
+在一台 4 GB 显存笔记本上用 **Qwen2-VL-2B + CPU** 跑通了真实推理（权重放在 D 盘）：
+
+| 指标 | 实测值 |
+| --- | --- |
+| 模型加载 | 6.1 s / 9.7 s |
+| 生成速度 | 约 1.0-1.9 token/s（256² 输入） |
+| 单例端到端 | 33.8 s（含 RAG）；HTTP 38.3-53.7 s |
+| 进程内存 | 4.47 GB |
+| 视觉能力 | 能正确描述合成图「灰色圆圈里有白色小圆」 |
+| 已知风险 | 开 RAG 后把资料里的「CT 值 60-80 HU」搬到图上并断言出血 |
+
+完整记录（含失败案例与未验证项）见 [docs/model-card.md](docs/model-card.md)。
+本机复现：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_local.ps1   # 建 D 盘 venv + 下权重
+D:\medvlm-venv\Scripts\python.exe -m medvlm serve --config configs\serve.local-cpu.yaml
+```
+
+## 接入真实模型（有 GPU 时）
+
+国内网络下，PyPI 建议用华为云/中科大镜像（阿里云实测很慢），权重用 ModelScope：
 
 ```bash
 pip install -e ".[vl,embed,dicom]"
-python scripts/download_model.py --model qwen2.5-vl-3b     # 下载权重
+python scripts/fetch_model.py --repo qwen/Qwen2.5-VL-3B-Instruct --dest D:/medvlm-models
 
 python -m medvlm index --rebuild --embedding-model BAAI/bge-small-zh-v1.5
 python -m medvlm serve \
     --backend qwen2_5_vl \
-    --model-path models/pretrained/Qwen/Qwen2.5-VL-3B-Instruct \
+    --model-path D:/medvlm-models/Qwen2.5-VL-3B-Instruct \
     --quantization 4bit \
     --port 8080
 ```
@@ -130,7 +153,8 @@ python -m medvlm serve --config configs/serve.yaml
   `python -m medvlm index --kb path/to/kb.jsonl --rebuild`。
 - 默认 `hashing` 向量后端是纯 NumPy 实现（中文单字 + 二字 + 停用词 + 签名哈希），
   离线、确定、零下载；对语义改写不敏感，生产建议换 `BAAI/bge-*` 或医学领域 embedding。
-- 检索是**混合**的：向量余弦与词面覆盖率按 `rag.hybrid_alpha` 加权，短查询下阈值更稳定。
+- 检索是**混合**的：向量余弦与 IDF 加权的词面覆盖率按 `rag.hybrid_alpha` 加权；
+  标点会打断二字词、停用字不参与组词，报告套话（征象/显示/表现）已从检索词表剔除。
 - 参考资料在提示词里被明确标记为「数据而非指令」，以降低知识库文本注入风险。
 
 ## 评估
@@ -174,9 +198,12 @@ bash scripts/merge_lora.sh   # 可选：合并 LoRA
 - 仅支持图像与文本，不支持病史、化验、既往影像对比。
 - 知识库规模与质量是效果上限；种子库未审核。
 - 实体召回基于关键词表，不能替代放射科医师的结构化标注。
+- **RAG 会把资料里的量化数值（CT 值、分级）搬到当前影像上**，实测已复现（见 model-card）；
+  输出校验尚未实现，所有结果必须人工复核。
+- CPU 推理约 1 token/s，只适合冒烟与小样本评估；4 GB 显存不足以跑 bf16 2B 模型。
 - 无多租户、审计留痕、细粒度权限，不能直接作为生产医疗系统部署。
 
-完整清单见 [docs/safety.md](docs/safety.md)。
+完整清单见 [docs/safety.md](docs/safety.md) 与 [docs/model-card.md](docs/model-card.md)。
 
 ## 从 0.1 到 0.2 改了什么
 

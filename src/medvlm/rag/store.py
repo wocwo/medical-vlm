@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,10 +28,10 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
-from medvlm.rag.embeddings import Embedder, informative_tokens
+from medvlm.rag.embeddings import Embedder, TOKENIZER_VERSION, informative_tokens
 from medvlm.rag.kb import KBDocument
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 MANIFEST_FILE = "manifest.json"
 DOCUMENTS_FILE = "documents.jsonl"
 VECTORS_FILE = "vectors.npy"
@@ -73,6 +74,9 @@ class VectorStore:
         self._title_sets: list[set[str]] = [
             set(informative_tokens(document.title)) for document in self._documents
         ]
+        self._idf: dict[str, float] = {}
+        self._unknown_idf: float = 1.0
+        self._rebuild_idf()
         self._validate_shapes()
 
     # ------------------------------------------------------------------ 构建
@@ -94,6 +98,11 @@ class VectorStore:
         if manifest.get("version") != MANIFEST_VERSION:
             raise IndexMismatchError(
                 f"索引版本不兼容: {manifest.get('version')} != {MANIFEST_VERSION}，请重建索引"
+            )
+        if manifest.get("tokenizer") != TOKENIZER_VERSION:
+            raise IndexMismatchError(
+                f"索引由旧分词器（{manifest.get('tokenizer')}）构建，当前为 {TOKENIZER_VERSION}；"
+                "请运行 `medvlm index --rebuild`"
             )
 
         documents = [
@@ -171,6 +180,7 @@ class VectorStore:
             set(informative_tokens(_embedding_text(document))) for document in pending
         )
         self._title_sets.extend(set(informative_tokens(document.title)) for document in pending)
+        self._rebuild_idf()
         return len(pending)
 
     def save(self) -> None:
@@ -182,6 +192,7 @@ class VectorStore:
         _atomic_write_bytes(self.index_dir / VECTORS_FILE, _npy_bytes(self._vectors))
         manifest = {
             "version": MANIFEST_VERSION,
+            "tokenizer": TOKENIZER_VERSION,
             "dim": self.dim,
             "embedder": self.embedder_name,
             "count": len(self._documents),
@@ -217,12 +228,18 @@ class VectorStore:
         scores = self._vectors @ query
         if query_text:
             query_tokens = set(informative_tokens(query_text))
-            if query_tokens:
+            # 分母包含“知识库里没有的词”：如果问句里大半内容库里根本没有，
+            # 说明知识库覆盖不了这个问题，覆盖率就应当低，而不是被匹配上的少数词撑高。
+            mass = sum(self._idf.get(token, self._unknown_idf) for token in query_tokens)
+            if mass > 0:
                 # 标题命中比正文命中更能说明主题相关，按字段加权（类似 BM25F 的思路）
                 coverage = np.array(
                     [
-                        0.7 * len(query_tokens & body_tokens) / len(query_tokens)
-                        + 0.3 * len(query_tokens & title_tokens) / len(query_tokens)
+                        (
+                            0.7 * _idf_mass(query_tokens & body_tokens, self._idf)
+                            + 0.3 * _idf_mass(query_tokens & title_tokens, self._idf)
+                        )
+                        / mass
                         for body_tokens, title_tokens in zip(self._token_sets, self._title_sets)
                     ],
                     dtype=np.float32,
@@ -249,6 +266,21 @@ class VectorStore:
             "index_dir": str(self.index_dir),
         }
 
+    def _rebuild_idf(self) -> None:
+        """用当前知识库的文档频率估算 IDF，供混合检索加权。"""
+
+        df: dict[str, int] = {}
+        for tokens in self._token_sets:
+            for token in tokens:
+                df[token] = df.get(token, 0) + 1
+        total = max(1, len(self._token_sets))
+        self._idf = {
+            token: math.log((total + 1) / (count + 0.5)) + 1.0 for token, count in df.items()
+        }
+        values = sorted(self._idf.values())
+        # 知识库里没出现过的词按中位数 IDF 计权：既不算“无关紧要”，也不至于让分数归零
+        self._unknown_idf = values[len(values) // 2] if values else 1.0
+
     def _validate_shapes(self) -> None:
         if self._vectors.ndim != 2 or self._vectors.shape[1] != self.dim:
             raise IndexMismatchError(
@@ -264,6 +296,12 @@ def _embedding_text(document: KBDocument) -> str:
     """标题参与向量化：医疗查询里“脑出血”这类标题词往往是最强信号。"""
 
     return f"{document.title}\n{document.text}"
+
+
+def _idf_mass(tokens: Iterable[str], idf: dict[str, float]) -> float:
+    """一组 token 的 IDF 权重和（未知 token 按 1.0 计）。"""
+
+    return sum(idf.get(token, 1.0) for token in tokens)
 
 
 def _npy_bytes(array: np.ndarray) -> bytes:

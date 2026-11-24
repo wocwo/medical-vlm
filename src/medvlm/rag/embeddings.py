@@ -27,7 +27,13 @@ STOPWORDS = {
     "的", "了", "是", "在", "有", "和", "与", "及", "或", "等", "这", "那", "其", "为",
     "了", "着", "过", "也", "都", "就", "而", "并", "但", "如", "何", "什", "么", "怎",
     "样", "哪", "些", "个", "我", "你", "他", "她", "它", "们", "吗", "呢", "吧", "啊",
-    "请", "帮", "张", "张", "下", "上", "中", "内", "外", "可", "以", "不",
+    "请", "帮", "张", "下", "上", "中", "内", "外", "可", "以", "不", "没", "说", "依", "据",
+    # 报告套话里的高频单字：「征象」「显示」「图像」几乎每条知识都有，匹配上不代表相关
+    "征", "象", "明", "显", "见", "影", "像", "图", "观", "察", "描", "述",
+    # 报告类套话，几乎出现在每条知识里，对检索没有区分度
+    "表现", "征象", "说明", "依据", "特点", "处理", "检查", "显示", "可见",
+    "什么", "怎么", "如何", "是否", "可以", "需要", "请问", "帮我", "一下",
+    "这张", "那张", "有没", "没有", "怎么", "怎样",
     "the", "a", "an", "of", "and", "or", "to", "in", "on", "for", "with", "is", "are",
     "was", "were", "be", "by", "as", "at", "from", "this", "that", "these", "those",
     "it", "its", "can", "could", "should", "would", "may", "might", "do", "does", "did",
@@ -35,6 +41,10 @@ STOPWORDS = {
 
 UNIGRAM_WEIGHT = 1.0
 BIGRAM_WEIGHT = 2.0
+
+# 分词规则一旦变化（停用表、组词方式），已有索引的向量就与新查询不再同分布。
+# 把它写进 manifest，加载时强制校验，避免“悄悄用旧索引检索”。
+TOKENIZER_VERSION = 2
 
 
 @runtime_checkable
@@ -115,15 +125,35 @@ def informative_tokens(text: str) -> list[str]:
 
 
 def _tokenize(text: str) -> list[tuple[str, float]]:
+    """中文单字 + 相邻二字（仅相邻且都不是停用字）+ 英文/数字词。
+
+    两个容易踩的坑，这里都显式处理：
+
+    * 标点/空格必须打断“相邻”关系，否则会拼出 ``象请``、``气怎`` 这类假词；
+    * 停用字不参与组词，否则 ``有出``、``张头`` 会污染检索。
+    """
+
     normalized = unicodedata.normalize("NFKC", text).lower()
-    units = _WORD_RE.findall(normalized)
     tokens: list[tuple[str, float]] = []
     previous_cjk: str | None = None
-    for unit in units:
+    last_end: int | None = None
+
+    for match in _WORD_RE.finditer(normalized):
+        if last_end is not None and match.start() != last_end:
+            previous_cjk = None
+        unit = match.group(0)
+        last_end = match.end()
+
         if _is_cjk(unit):
-            if unit not in STOPWORDS:
+            is_content = unit not in STOPWORDS
+            if is_content:
                 tokens.append((f"c:{unit}", UNIGRAM_WEIGHT))
-            if previous_cjk is not None and f"{previous_cjk}{unit}" not in STOPWORDS:
+            if (
+                is_content
+                and previous_cjk is not None
+                and previous_cjk not in STOPWORDS
+                and f"{previous_cjk}{unit}" not in STOPWORDS
+            ):
                 tokens.append((f"b:{previous_cjk}{unit}", BIGRAM_WEIGHT))
             previous_cjk = unit
         else:

@@ -31,7 +31,16 @@ def build_parser() -> argparse.ArgumentParser:
     model_group.add_argument(
         "--quantization", choices=["none", "4bit", "8bit"], help="量化方式（4/8bit 需 CUDA）"
     )
+    model_group.add_argument(
+        "--dtype", choices=["bfloat16", "float16", "float32", "auto"], help="权重精度"
+    )
     model_group.add_argument("--device-map", help="transformers device_map，例如 auto / cpu")
+    model_group.add_argument(
+        "--max-new-tokens", type=int, help="单次生成上限（CPU 上建议 32-64，否则很慢）"
+    )
+    model_group.add_argument(
+        "--max-image-pixels", type=int, help="图像像素上限，超过则等比降采样（例如 65536 = 256²）"
+    )
 
     rag_group = argparse.ArgumentParser(add_help=False)
     rag_group.add_argument("--index-dir", help="向量索引目录")
@@ -143,6 +152,10 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         settings.model.quantization = args.quantization
     if getattr(args, "device_map", None):
         settings.model.device_map = args.device_map
+    if getattr(args, "max_new_tokens", None):
+        settings.model.max_new_tokens = args.max_new_tokens
+    if getattr(args, "max_image_pixels", None):
+        settings.model.max_image_pixels = args.max_image_pixels
 
     if getattr(args, "index_dir", None):
         settings.rag.index_dir = Path(args.index_dir)
