@@ -69,9 +69,19 @@ curl -s localhost:8080/diagnose/json \
 [docs/model-card.md](docs/model-card.md)。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup_local.ps1   # 建 D 盘 venv + 下权重
-D:\medvlm-venv\Scripts\python.exe -m medvlm doctor --config configs\serve.local-gpu.yaml
-D:\medvlm-venv\Scripts\python.exe -m medvlm serve --config configs\serve.local-gpu.yaml
+# 一次性：建 D 盘 venv、装 CUDA torch + bitsandbytes、下权重（-Cpu 可切纯 CPU）
+powershell -ExecutionPolicy Bypass -File scripts\setup_local.ps1
+# 日常：体检 + 4-bit 推理 / 启动服务
+powershell -ExecutionPolicy Bypass -File scripts\run_gpu.ps1
+powershell -ExecutionPolicy Bypass -File scripts\run_gpu.ps1 -Serve
+```
+
+让 GPU 配置成为当前会话的默认（之后所有 `medvlm` 命令都走 4-bit）：
+
+```powershell
+$env:MEDVLM_CONFIG = "configs\serve.local-gpu.yaml"
+python -m medvlm doctor
+python -m medvlm diagnose --image data\samples\synthetic_ct.jpg
 ```
 
 ## 接入真实模型（有 GPU 时）
