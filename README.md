@@ -215,6 +215,13 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 
 ## 路线图
 
+**下一步：把流水线升级为 Agent。** 完整计划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)
+（6 个里程碑、工具契约、运行时规格、四层评测、风险登记册），
+面试讲解版见 [docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，
+首个架构决策见 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
+
+后续技术路线：
+
 1. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，替换掉所有
    「感觉上不错」的描述。
 2. **序列级影像**：DICOM series → 多帧/多期相输入，支持同一检查的既往对比。
