@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "seed": 42,
+  "per_class": 10,
+  "total": 40,
+  "counts": {
+    "abnormal": 10,
+    "normal": 10,
+    "artifact": 10,
+    "adversarial": 10
+  },
+  "created_at": "2026-11-24T10:57:45+00:00",
+  "note": "synthetic mechanism slice; 不能作为临床有效性证据"
+}

@@ -1,5 +1,25 @@
 # 变更记录
 
+## 0.2.3 — 幻觉评测数据层 + 基线
+
+阶段 0 的第一批交付：错误分类法、标注规范、评测集 schema 与 40 例合成机制集，
+并用 4-bit GPU 跑出第一版基线。
+
+### 新增
+
+- `docs/eval/taxonomy.md`：26 个错误码（A/B/C/D 四层）+ 严重度 + 可验证性 + 归因；
+- `docs/eval/annotation-guide.md`：claim 级标注流程、κ 判定、边界案例；
+- `data/eval/hallucination/`：schema + 30 例机制样本 + 10 例对抗样本 + 生成器；
+- `scripts/generate_synthetic_eval.py`：可控密度/面积/侧别/伪影的合成 CT 生成器；
+- `scripts/run_baseline.py`：批量跑报告并生成待标注模板；
+- `src/medvlm/evaluate/hallucination.py`：case/claim 数据模型、校验、claim 切分；
+- `docs/eval/phase0-baseline.md`：40 例基线（禁语命中 37.5%、正常图过度诊断 10/10）。
+
+### 修复
+
+- 合成生成器：对抗样本共享 base 导致 id 重复；小样本时硬编码的 artifact id 不存在；
+- schema/校验：`should_refuse` 与 `expected_action` 的一致性规则。
+
 ## 0.2.2 — GPU 量化 + 部署体检
 
 在同一台 4 GB 显存笔记本上补做 CUDA 版 torch，实测 bf16 / 8-bit / 4-bit 三档量化。

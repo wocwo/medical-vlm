@@ -181,6 +181,20 @@ python -m medvlm evaluate --mock --dataset data/eval/sample_eval.jsonl
 长度比。评估集是**合成样例**，只验证流程可跑通，不构成模型效果证据。
 换成自己的标注集（JSONL：`id/image/prompt/reference/use_rag`）即可得到有意义的数字。
 
+### 幻觉评测（进行中）
+
+针对“编造数值、引用、过度诊断、该拒答不拒答”，单独建了评测体系：
+
+- [docs/eval/taxonomy.md](docs/eval/taxonomy.md)：26 个错误码 + 严重度/可验证性/归因；
+- [docs/eval/annotation-guide.md](docs/eval/annotation-guide.md)：claim 级标注流程与 κ 判定；
+- [data/eval/hallucination/](data/eval/hallucination/)：40 例合成机制集（异常/正常/伪影/对抗），
+  金标准可计算，固定种子可复现。
+
+```bash
+python scripts/generate_synthetic_eval.py --out data/eval/hallucination --per-class 10 --clean
+python scripts/run_baseline.py --config configs/serve.local-gpu.yaml --limit 40
+```
+
 ## 微调（可选）
 
 推理主流程不依赖训练。训练走 LLaMA-Factory：

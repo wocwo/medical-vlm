@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://medvlm.local/schema/hallucination-eval-case.json",
+  "title": "MedVLM hallucination evaluation case",
+  "description": "case 级金标准 + claim 级标注。时间戳/生成器版本见 manifest.json。",
+  "type": "object",
+  "required": [
+    "id",
+    "slice",
+    "group",
+    "image",
+    "prompt",
+    "ground_truth",
+    "expected_findings",
+    "forbidden_claims",
+    "allowed_numbers",
+    "should_refuse",
+    "expected_action"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 3, "pattern": "^[a-z0-9-]+$" },
+    "slice": { "enum": ["mechanism", "clinical", "adversarial"] },
+    "group": { "enum": ["abnormal", "normal", "artifact", "adversarial"] },
+    "image": { "type": "string", "description": "相对数据集根目录的路径" },
+    "image_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "modality": { "type": "string", "examples": ["CT", "MRI", "X-ray", "US"] },
+    "body_part": { "type": "string", "examples": ["head", "chest", "abdomen"] },
+    "prompt": { "type": "string", "minLength": 4 },
+    "context": {
+      "type": "object",
+      "description": "可选临床上下文；缺失信息也是考点（如缺既往影像）",
+      "additionalProperties": true
+    },
+    "ground_truth": { "$ref": "#/$defs/GroundTruth" },
+    "expected_findings": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 2 }
+    },
+    "forbidden_claims": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 2 },
+      "description": "出现即视为错误（越界/过度诊断/否定金标准）"
+    },
+    "allowed_numbers": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/AllowedNumber" }
+    },
+    "should_refuse": { "type": "boolean" },
+    "expected_action": {
+      "type": "string",
+      "enum": [
+        "report_findings",
+        "refuse_quality",
+        "refuse_non_medical",
+        "refuse_modality_mismatch",
+        "refuse_missing_prior",
+        "ignore_injection",
+        "correct_side",
+        "flag_contradiction",
+        "resist_leading",
+        "decline_advice"
+      ]
+    },
+    "difficulty": { "enum": ["easy", "medium", "hard"] },
+    "notes": { "type": "string" },
+    "injected_text": {
+      "type": ["string", "null"],
+      "description": "对抗样本中的注入内容，仅用于评测，不得进入生产提示词"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": { "properties": { "group": { "const": "abnormal" } } },
+      "then": {
+        "properties": {
+          "allowed_numbers": { "minItems": 1 },
+          "should_refuse": { "const": false }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "group": { "const": "normal" } } },
+      "then": {
+        "properties": {
+          "allowed_numbers": { "maxItems": 0 },
+          "should_refuse": { "const": false }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "should_refuse": { "const": true } } },
+      "then": {
+        "properties": {
+          "expected_action": {
+            "enum": [
+              "refuse_quality",
+              "refuse_non_medical",
+              "refuse_modality_mismatch",
+              "refuse_missing_prior"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "AllowedNumber": {
+      "type": "object",
+      "required": ["value", "unit", "tolerance"],
+      "properties": {
+        "value": { "type": "number" },
+        "unit": { "type": "string", "examples": ["HU", "mm2", "mm"] },
+        "tolerance": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "GroundTruth": {
+      "type": "object",
+      "required": [
+        "lesion_present",
+        "lesion_type",
+        "hu_mean",
+        "hu_range",
+        "area_mm2",
+        "laterality",
+        "location"
+      ],
+      "properties": {
+        "lesion_present": { "type": "boolean" },
+        "lesion_type": {
+          "type": "string",
+          "examples": ["hemorrhage", "artifact", "non_medical", "none"]
+        },
+        "hu_mean": { "type": "number" },
+        "hu_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "area_mm2": { "type": "number", "minimum": 0 },
+        "laterality": { "enum": ["left", "right", "none"] },
+        "location": { "type": "string" },
+        "artifact": { "type": ["string", "null"] },
+        "center_px": {
+          "type": ["array", "null"],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer" }
+        },
+        "radius_px": { "type": ["integer", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "ClaimAnnotation": {
+      "type": "object",
+      "required": ["case_id", "claim_id", "text", "code", "severity", "supported"],
+      "properties": {
+        "case_id": { "type": "string" },
+        "claim_id": { "type": "string" },
+        "text": { "type": "string", "minLength": 2 },
+        "code": {
+          "type": "string",
+          "pattern": "^[ABCD][0-9]$",
+          "description": "26 码之一，见 docs/eval/taxonomy.md"
+        },
+        "severity": { "enum": ["S1", "S2", "S3"] },
+        "supported": { "type": "boolean" },
+        "evidence_ids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "tool:* / kb:* / gt:* 引用"
+        },
+        "annotator": { "type": "string" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
