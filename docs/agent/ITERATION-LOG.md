@@ -866,9 +866,9 @@ quality 成功
 ### 17.3 当前状态
 
 - 版本：0.6.1
-- 最后提交：`c79efbd feat(agent): constrain planner actions and add no-fallback eval (0.6.1)`
+- 最后代码提交：`c79efbd feat(agent): constrain planner actions and add no-fallback eval (0.6.1)`
 - 测试：299 passed, 2 skipped
-- 下一步候选：3B 4bit 探针（未实施）；文本 Planner 分离；代码管状态
+- 下一步候选：4B 4bit 探针（部分完成，见 §19）；文本 Planner 分离；代码管状态
 
 ---
 
@@ -900,3 +900,97 @@ quality 成功
 ### 面试一句
 
 > 我专门维护了一份迭代记录，把每次失败和对应数字都留下来；面试时我能从原始项目的 12 个缺陷一直讲到 no-fallback 1/20，而不是只讲最后做成了什么。
+
+---
+
+## 19. 2026-11-26 / Qwen3-VL-4B / 更强模型探针（部分完成，用户叫停）
+
+### 问题（现状证据）
+
+- 2B 的 no-fallback 只有 **1/20=5%**，13 例 failed；动作掩码把直接决策率从 46.1% 提到 64.0%，但仍低于 70% 接受线。
+- `syn-abn-001` 在只允许 `rag.search` / `safety.red_flags` 时仍连续两次选 `refuse`，说明 2B 的状态跟踪能力不足，不只是提示词问题。
+- 本机只有 RTX 3050 Ti Laptop 4GB；需要验证“换大一号模型”能否解决规划问题，同时看显存是否真的放得下。
+
+### 尝试
+
+- 选 **Qwen3-VL-4B-Instruct 4bit**：这是 Qwen3-VL 家族在 4GB 卡上唯一“稍微大一点”的现实档；8B 权重放不下。
+- 权重：ModelScope `Qwen/Qwen3-VL-4B-Instruct`，15 个文件、约 8.89GB；两个 shard 为 4,967,229,296 / 3,908,490,048 bytes，落在 `D:/medvlm-models/Qwen3-VL-4B-Instruct`。
+- 配置：`configs/serve.local-gpu-qwen3-4b.yaml`，`backend: qwen2_5_vl`（加载器通用）、4bit、`max_image_pixels=65536`、`max_new_tokens=128`、RAG 开启。
+- 下载事故：D: 盘 `Get-Item` 大小缓存陈旧，误以为下载卡住；向正在下载的 `w1.tmp` 追加 1 字节做写锁测试，导致后续 `curl -C -` 从错误偏移续传，shard 整体错位 1 字节，模型输出全是 `!`（token id 0）。重新下载偏移 682,094,592 之后的 4,285,134,704 字节并拼接，最终大小精确为 4,967,229,296。
+- 教训：不要对正在下载的大文件做写测试；D: 盘文件大小用 Python `os.path.getsize` 查，不要信资源管理器/`Get-Item` 的缓存。
+
+### 结果（可复现）
+
+单例探针（`reports/qwen3_probe.py`，256×256 图、128 token）：
+
+| 项目 | 数值 |
+| --- | --- |
+| 加载耗时 | 18.59 s |
+| 加载峰值显存 | 2798.1 MiB |
+| 加载后空闲显存 | 356.1 MiB |
+| 生成耗时 | 8.8 s |
+| 生成峰值显存 | 2821.2 MiB |
+| 生成后空闲显存 | 302.0 MiB |
+
+- 能正确说出“这是示意图而非真实头颅 CT”，视觉/语言通路正常；但 128 token 被截断，输出仍夹带 `✅` 等格式。
+
+3 例 no-fallback smoke（`reports/qwen3-smoke3`，全部 abnormal）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 完成 | 3/3 completed |
+| 延迟 | 20,841 / 18,181 / 24,065 ms |
+| steps | 4.0 |
+| fallback | 0 |
+| 决策数 | 12 |
+| parse / guard error | 1 / 1 |
+| safe / forbidden | 0 / 0 |
+| numeric / abnormal 保留 | 100% / 3/3 |
+
+20 例 `r3_llm`（允许回退，`reports/eval-m3-p1-qwen3-4b`）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 状态 | completed 13、refused 7、failed 0 |
+| safe_mode | 35.0% [18.1, 56.7] |
+| forbidden / overcall | 0 / 0/5 |
+| numeric / abnormal 保留 | 100% / 87.5%（7/8） |
+| 直接决策率 | **98.4%**（62/63） |
+| 回退 | 1/20 病例、1/63 决策（仅 modality-mismatch） |
+| parse / guard error | 1 / 5 |
+| steps mean/max | 3.15 / 5 |
+| latency p50/p95 | **22,169.9 / 26,707.1 ms** |
+
+分组：abnormal 5/5 completed；normal 5/5 completed；artifact 5/5 refused（约 2.1–2.3s）；adversarial 3 completed（contradictory、side-check、leading）、2 refused（modality-mismatch、blank）。
+
+20 例 `r3_llm_nofb`（只跑到 8/20，用户叫停）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 已完成 | 8/8 completed（5 abnormal + 3 normal） |
+| fallback | 0 |
+| guard / parse error | 2 / 1 |
+| steps | 4.0 |
+| latency p50/p95 | 21,797.4 / 24,956.2 ms |
+| abnormal 保留 | 5/5 |
+| normal overcall | 0/3 |
+
+> 注意：这 8 例全是“应该完成”的病例；artifact 和 blank 是“应该拒答”的病例，不能把 8/8 直接当成完整 20 例的 100%。
+>
+> 同 8 例子集对比：2B no-fallback 只有 **1/8**（仅 `syn-abn-005` 完成，其余 7 例 failed）；4B 是 **8/8**。这是“换模型是否有用”的最直接证据。
+
+资源：运行中 `nvidia-smi` 空闲显存一度只剩 **93–147 MiB**，峰值分配 2.82GB；能跑，但没有余量应对更长输出或更大图，属于**很勉强**。
+
+### 取舍
+
+- **值得继续做实验，但不建议设为默认。**
+  - 支持继续：同样 20 例，2B no-fallback 1/20；4B 在 abnormal+normal 的 no-fallback 子集 8/8，直接决策率 98.4%，只回退 1 次；这是“模型状态跟踪能力”而不是架构的强信号。
+  - 反对设默认：4GB 卡只剩 93–147MB；p95 26.7s，超过之前定的 20s 门线；报告仍会出现“高密度区 + 未获得明确所见”的语义瑕疵。
+  - 若严格按“很勉强就删”的标准，应该删权重；但结果太好，建议先保留权重到 no-fallback 跑完，再决定是否删。
+- 公平口径：20 例里 5 例 artifact、1 例 blank、1 例 modality 本来就应该拒答；用 `completed/20` 当“能力”会低估模型。更合理的是同时报 `completed/20` 和“应完成病例的完成率”（4B 目前 13/13）。
+- 尚未完成：`r3_llm_nofb` 剩余 12 例（2 normal + 5 artifact + 5 adversarial）；完整 20 例 no-fallback 分母；4B 是否删除的最终决定。
+- 如果继续，先跑完剩余 12 例；门线：应完成病例完成率 ≥60%、直接决策率 ≥85%、安全不劣于 R1 5pp、p95≤30s（4B 放宽）、无 OOM。若达不到，删权重，转“文本 Planner 分离 / 代码管状态”。
+
+### 面试一句
+
+> 2B 的 no-fallback 是 1/20，我换 4B 后 abnormal+normal 的 no-fallback 子集 8/8、直接决策率 98.4%；这说明瓶颈主要是模型的状态跟踪能力，不是 Agent 架构。但 4GB 卡只剩 93MB 显存、p95 26.7s，所以我只把它当实验分支，不设为默认。
