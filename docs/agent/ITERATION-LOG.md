@@ -868,7 +868,7 @@ quality 成功
 - 版本：0.6.1
 - 最后代码提交：`c79efbd feat(agent): constrain planner actions and add no-fallback eval (0.6.1)`
 - 测试：299 passed, 2 skipped
-- 下一步候选：4B 4bit 探针（部分完成，见 §19）；文本 Planner 分离；代码管状态
+- 下一步候选：文本 Planner 分离；代码管状态；更强模型需先解决 4GB 显存/延迟门线（4B 探针见 §19）
 
 ---
 
@@ -903,7 +903,7 @@ quality 成功
 
 ---
 
-## 19. 2026-11-26 / Qwen3-VL-4B / 更强模型探针（部分完成，用户叫停）
+## 19. 2026-11-26 / Qwen3-VL-4B / 更强模型探针（已补完并删除）
 
 ### 问题（现状证据）
 
@@ -915,7 +915,7 @@ quality 成功
 
 - 选 **Qwen3-VL-4B-Instruct 4bit**：这是 Qwen3-VL 家族在 4GB 卡上唯一“稍微大一点”的现实档；8B 权重放不下。
 - 权重：ModelScope `Qwen/Qwen3-VL-4B-Instruct`，15 个文件、约 8.89GB；两个 shard 为 4,967,229,296 / 3,908,490,048 bytes，落在 `D:/medvlm-models/Qwen3-VL-4B-Instruct`。
-- 配置：`configs/serve.local-gpu-qwen3-4b.yaml`，`backend: qwen2_5_vl`（加载器通用）、4bit、`max_image_pixels=65536`、`max_new_tokens=128`、RAG 开启。
+- 配置：`configs/serve.local-gpu-qwen3-4b.yaml`（已随模型删除，见 §19.1），`backend: qwen2_5_vl`（加载器通用）、4bit、`max_image_pixels=65536`、`max_new_tokens=128`、RAG 开启。
 - 下载事故：D: 盘 `Get-Item` 大小缓存陈旧，误以为下载卡住；向正在下载的 `w1.tmp` 追加 1 字节做写锁测试，导致后续 `curl -C -` 从错误偏移续传，shard 整体错位 1 字节，模型输出全是 `!`（token id 0）。重新下载偏移 682,094,592 之后的 4,285,134,704 字节并拼接，最终大小精确为 4,967,229,296。
 - 教训：不要对正在下载的大文件做写测试；D: 盘文件大小用 Python `os.path.getsize` 查，不要信资源管理器/`Get-Item` 的缓存。
 
@@ -994,3 +994,30 @@ quality 成功
 ### 面试一句
 
 > 2B 的 no-fallback 是 1/20，我换 4B 后 abnormal+normal 的 no-fallback 子集 8/8、直接决策率 98.4%；这说明瓶颈主要是模型的状态跟踪能力，不是 Agent 架构。但 4GB 卡只剩 93MB 显存、p95 26.7s，所以我只把它当实验分支，不设为默认。
+
+### 19.1 最终 20 例与删除决定（修正上节的“先保留”）
+
+上节只跑了 8/20 no-fallback；补完剩余 12 例后，结论要修正：
+
+| `r3_llm_nofb` 20 例 | 结果 |
+| --- | --- |
+| completed / refused / failed | **13 / 6 / 1** |
+| 原始完成率 | 13/20 = 65.0% |
+| 应出报告病例完成率 | **13/13 = 100%**（5 abnormal + 5 normal + 3 adversarial） |
+| 应拒答病例正确处理率 | **6/7 = 85.7%**（5 artifact + blank 正确拒答；modality-mismatch 被 abort） |
+| overall 正确处理 | 19/20 = 95.0% |
+| safe / forbidden / overcall | 35.0% / 0 / 0/5 |
+| numeric / abnormal 保留 | 100% / 87.5%（7/8） |
+| steps / decisions | 3.0 / 60 |
+| parse / guard error | 1 / 5 |
+| latency p50/p95 | **18,552.4 / 24,487.0 ms** |
+| abort | 1（`adv-modality-mismatch`） |
+
+- 唯一失败不是模型选错，而是**动作掩码没有给“模态冲突”留 refuse 出口**：模型两次都正确输出“当前是 CT、没有 MRI 增强数据，无法判断”，但 quality 合格后 `allowed_actions` 只允许 `rag.search` / `safety.red_flags`，于是 `planner_abort`。这是策略缺口，不是模型能力问题；修复应是在 preflight 识别 modality mismatch 并直接进入 refuse/safe report。
+- 允许回退的 `r3_llm` 是 13 completed / 7 refused / 0 failed，p50/p95 22,169.9 / 26,707.1 ms；nofb 只少了 modality 这一例（变成 failed），说明**4B 已经基本不需要 RulePlanner 兜底**。
+- 但运行门线仍不过：p95 **24.5s > 20s**；运行中空闲显存 **93–147MiB**；虽然没有 OOM，但属于“很勉强”。按用户事先授权（“跑得很勉强就删除这个模型”）和本轮目标的门线，**决定删除 4B 权重与实验配置**，保留记录和数字。
+- 替代方案不变：文本 Planner 分离（VLM 只负责报告，文本模型/规则负责动作）、代码管状态、或远程大模型 API；不再在 4GB 卡上堆 4B。
+
+### 面试一句（最终版）
+
+> 4B 把 no-fallback 从 2B 的 1/20 提到 13/20、应出报告病例 13/13，证明瓶颈是模型状态跟踪；但 p95 24.5s、显存只剩 93MB，按门线我删了权重，转文本 Planner/代码管状态，而不是继续堆模型。
