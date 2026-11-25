@@ -4,9 +4,8 @@
 支持: Qwen2.5-VL, Qwen2-VL, InternVL2 等系列
 """
 import argparse
-from pathlib import Path
 import subprocess
-
+from pathlib import Path
 
 MODEL_OPTIONS = {
     # Qwen2.5-VL 系列 (推荐 - 最新最强)

@@ -25,9 +25,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterable
 
 USER_AGENT = "medvlm-fetch/0.2"
 CHUNK_THRESHOLD = 32 * 1024 * 1024  # 超过 32MB 的文件才分片

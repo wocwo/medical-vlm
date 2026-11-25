@@ -28,7 +28,8 @@ PROMPT_HEADER = """你是一名严谨的医学影像辅助分析助手。请只�
 4. 不要给出确定性诊断、药物剂量或替代就医的建议。
 5. 工具事实与参考资料冲突时，以工具事实为准，并说明分歧。
 6. 只有 max_hu ≥ 60 的 ROI 才可以写「高密度」；均值 30-40 HU 的 ROI 只写数值，不要称高密度。
-7. 不要逐条复述 9 个 ROI；最多写 3 条最重要的所见（最高值或异常 ROI）。"""
+7. 不要逐条复述 9 个 ROI；最多写 3 条最重要的所见（最高值或异常 ROI）。
+8. 有纵向对比时只写变化方向（增大/缩小/稳定），不要复述具体差值；本次数值仍可引用。"""
 
 
 @dataclass
@@ -44,6 +45,7 @@ def compose_report(
     facts: dict[str, Fact],
     *,
     reason: str = "",
+    has_prior: bool | None = None,
 ) -> ReportOutcome:
     quality = facts.get("quality")
     measure = facts.get("measure")
@@ -69,7 +71,7 @@ def compose_report(
         return ReportOutcome(report=text, verification=None, safe_mode=True)
 
     rois = _rois(measure.data["rois"])
-    retrieved = int((rag.data.get("used", 0) if rag is not None else 0))
+    retrieved = int(rag.data.get("used", 0) if rag is not None else 0)
     prompt = _build_prompt(ctx, facts, measure, red_flags, rag, reason)
     raw = ctx.model.generate(
         ctx.image,
@@ -88,6 +90,7 @@ def compose_report(
         prompt=ctx.question,
         settings=ctx.settings,
         modality=ctx.modality,
+        has_prior=has_prior,
     )
     if not verification.passed:
         repaired = repair_report(text, facts=rois, settings=ctx.settings)
@@ -99,6 +102,7 @@ def compose_report(
                 prompt=ctx.question,
                 settings=ctx.settings,
                 modality=ctx.modality,
+                has_prior=has_prior,
             )
             text = repaired.text
     if not verification.passed:
@@ -157,6 +161,11 @@ def _build_prompt(
         )
     if red_flags is not None:
         fact_lines.append(f"- 安全：{red_flags.summary}")
+    comparison = facts.get("comparison")
+    if comparison is not None:
+        fact_lines.append(f"- 纵向对比：{comparison.summary}")
+        for line in comparison.data.get("prompt_lines", []):
+            fact_lines.append(f"  - {line}")
 
     fact_text = "\n".join(fact_lines)
     if len(fact_text) > MAX_FACT_CHARS:

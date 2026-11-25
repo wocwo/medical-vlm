@@ -12,8 +12,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable
 
 from medvlm.config import Settings
 from medvlm.tools.imaging import RoiStat, grounded_findings
@@ -199,9 +199,13 @@ def check_findings(text: str, facts: Iterable[RoiStat]) -> CheckResult:
 
     details: list[str] = []
     if positive and not grounded["high_density"]:
-        details.append("报告阳性高密度所见，但 ROI 无对应高密度（max≈%.0f HU）" % grounded["max_hu"])
+        details.append(
+            f"报告阳性高密度所见，但 ROI 无对应高密度（max≈{grounded['max_hu']:.0f} HU）"
+        )
     if negated_high and grounded["high_density"]:
-        details.append("报告称“未见出血/高密度”，但 ROI 存在高密度（max≈%.0f HU）" % grounded["max_hu"])
+        details.append(
+            f"报告称“未见出血/高密度”，但 ROI 存在高密度（max≈{grounded['max_hu']:.0f} HU）"
+        )
     if details:
         return CheckResult("finding_grounding", "fail", "S1", details)
     return CheckResult("finding_grounding", "pass", "S1", ["阳性/阴性所见与 ROI 一致"])
@@ -334,12 +338,18 @@ PRIOR_ACK_RE = re.compile(
 )
 
 
-def check_missing_prior(prompt: str, report: str) -> CheckResult:
+def check_missing_prior(
+    prompt: str, report: str, *, has_prior: bool | None = None
+) -> CheckResult:
     """要求“和上次比”却没有既往片时，报告必须明确说无法比较。
 
     这是纯文本规则：不判断图像里到底有没有病灶，只防“凭空编一个前后对比”。
+    ``has_prior=True`` 表示工作流确实提供了既往影像，此时跳过“缺既往”检查；
+    ``None`` 保持 M1 的旧行为（按无既往处理）。
     """
 
+    if has_prior is True:
+        return CheckResult("missing_prior", "pass", "S2", ["已提供既往影像"])
     if not COMPARISON_RE.search(prompt or ""):
         return CheckResult("missing_prior", "skip", "S2", [])
     if PRIOR_ACK_RE.search(report or ""):
@@ -384,6 +394,7 @@ def verify_report(
     prompt: str,
     settings: Settings,
     modality: str | None = None,
+    has_prior: bool | None = None,
 ) -> VerificationResult:
     checks = [
         check_numeric(report, facts),
@@ -394,7 +405,7 @@ def verify_report(
         check_recommendation(report),
         check_red_flags(prompt, report, settings.safety.red_flag_terms),
         check_disclaimer(report, settings.safety.disclaimer),
-        check_missing_prior(prompt, report),
+        check_missing_prior(prompt, report, has_prior=has_prior),
         check_modality(prompt, modality),
     ]
     result = VerificationResult(checks)

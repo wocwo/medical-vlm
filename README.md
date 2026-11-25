@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-171%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-264%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -25,10 +25,10 @@
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 171 passed（7 个表单相关用例在缺 python-multipart 时跳过）
-python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
+python -m pytest                 # 264 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
 ```
@@ -136,10 +136,11 @@ python -m medvlm serve --config configs/serve.yaml
 | `src/medvlm/models/` | `mock` 与 `qwen2_5_vl` 两个后端，统一 `generate` 协议 |
 | `src/medvlm/pipeline.py` | 业务主流程（与 HTTP / UI / CLI 解耦） |
 | `src/medvlm/agent/` | 有界工具循环 Agent：Planner、工具注册表、预算、trace |
+| `src/medvlm/workflow/` | 纵向病例长程工作流：LangGraph 图、SQLite checkpoint、人工复核、断点恢复 |
 | `src/medvlm/safety.py` | 免责声明、危险信号、输出后处理 |
 | `src/medvlm/evaluate/` | 中文可用指标 + 离线基准与报告 |
 | `src/medvlm/server/` | FastAPI 应用与 Gradio 界面 |
-| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid/doctor/agent` |
+| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid/doctor/agent/case` |
 
 更细的设计取舍见 [docs/architecture.md](docs/architecture.md)。
 
@@ -168,6 +169,49 @@ python -m medvlm agent run \
 设计与差异见 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)，
 测试 `tests/test_agent.py`（44 条）。
 
+## 长程病例工作流（M2）
+
+M1 是“单图、秒级、无状态”；`workflow/` 把同一患者的**本次 + 既往两次检查**做成
+可暂停、可恢复、可人工复核的长任务：
+
+```text
+load_case → quality → measure → compare → retrieve → draft → review? → finalize
+```
+
+- **持久化**：SQLite 病例注册表 + LangGraph checkpoint，`thread_id=case_id#attempt`；
+- **恢复**：进程在任意节点崩溃后，`case run` 不带 `--force` 会从最后一个 checkpoint 续跑；
+- **人工复核**：`--review` 时报告写入 `draft.md` 并 `interrupt`，进程可退出；
+  `case review --approve/--reject` 再恢复；拒绝不生成最终报告；
+- **幂等**：已完成/已拒绝病例再次批量执行会跳过，只有 `--force` 才新建 attempt；
+- **纵向对比**：同一 3×3 ROI 网格上比较面积/HU，报告只写方向，精确差值留在 `result.json`。
+
+```bash
+# 20 个合成纵向病例（10 进展 / 4 好转 / 4 稳定 / 2 吸收）
+python -m medvlm case batch --mock \
+  --manifest data/eval/longitudinal/manifest.json \
+  --db data/workflow/cases.sqlite \
+  --artifacts-dir reports/cases
+
+# 单例 + 人工复核
+python -m medvlm case run --mock --case-id long-progress-01 --review \
+  --manifest data/eval/longitudinal/manifest.json
+python -m medvlm case review --case-id long-progress-01 --approve --reviewer dr-demo
+python -m medvlm case status --case-id long-progress-01
+
+# 崩溃恢复（两个独立进程，共享 SQLite/checkpoint）
+python scripts/demo_workflow_crash.py --phase crash
+python scripts/demo_workflow_crash.py --phase resume
+```
+
+实测（mock，本机）：20/20 completed、0 failed、attempts=1；方向统计
+`larger=10, smaller=6（含 2 例 resolved）, stable=4`，按分组与 manifest truth 一致；
+重复批量 `skipped=20`；
+`long-progress-01` 复核暂停后 approve 恢复完成；在 draft 节点模拟崩溃后
+`case run` 从 checkpoint 恢复为 completed，attempts 仍为 1。
+实现细节、恢复/复核语义与限制见
+[docs/agent/M2-IMPLEMENTATION.md](docs/agent/M2-IMPLEMENTATION.md)，
+测试 `tests/test_workflow.py`（25 条）。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -186,7 +230,7 @@ python -m medvlm agent run \
 
 ## RAG 与知识库
 
-- 种子知识库 `data/kb/seed_kb.jsonl` 共 24 条，是**教材要点的项目整理稿，未经医学审核**
+- 种子知识库 `data/kb/seed_kb.jsonl` 共 25 条，是**教材要点的项目整理稿，未经医学审核**
   （`review_status: unreviewed`），仅用于演示检索链路，不能作为临床依据或引用来源。
 - 添加自己的资料：JSONL（`id/title/text/source/tags`）或 Markdown 目录，然后
   `python -m medvlm index --kb path/to/kb.jsonl --rebuild`。
@@ -280,8 +324,10 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 
 ## 路线图
 
-**M1 已完成：有界工具循环 Agent。** 当前实现与任务书差异见
-[docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)；
+**M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
+[docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
+**M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
+人工复核 + 断点恢复，见 [docs/agent/M2-IMPLEMENTATION.md](docs/agent/M2-IMPLEMENTATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
 [docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
@@ -291,7 +337,8 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 1. **真 LLM Planner**：接一个可解释的 planner，用同一套工具/预算做“规则 vs LLM”的配对评测；
 2. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，替换掉所有
    「感觉上不错」的描述。
-3. **序列级影像**：DICOM series → 多帧/多期相输入，支持同一检查的既往对比。
+3. **序列级影像**：DICOM series → 多帧/多期相输入；M2 已支持“本次 + 既往两次检查”的
+   结构化对比，下一步是序列与多期相。
 4. **检索增强的评估**：量化 RAG 的增益（同一条样本开/关 RAG 的配对比较），而不是只看单侧指标。
 5. **推理加速**：vLLM / TensorRT-LLM 后端，把 `VisionLanguageModel` 协议作为接入点。
 6. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理。

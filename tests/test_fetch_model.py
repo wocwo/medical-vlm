@@ -13,7 +13,7 @@ def test_plan_ranges_covers_whole_file():
     assert ranges[0][0] == 0
     assert ranges[-1][1] == 100
     assert sum(end - start for start, end in ranges) == 100
-    for (_, end), (next_start, _) in zip(ranges, ranges[1:]):
+    for (_, end), (next_start, _) in zip(ranges, ranges[1:], strict=False):
         assert end == next_start
 
 

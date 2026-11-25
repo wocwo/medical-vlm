@@ -9,8 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -36,9 +36,9 @@ class KBDocument(BaseModel):
             raise ValueError("title/text 不能为空")
         return value.strip()
 
-    def ensure_id(self) -> "KBDocument":
+    def ensure_id(self) -> KBDocument:
         if not self.id:
-            digest = hashlib.sha1(f"{self.title}\n{self.text}".encode("utf-8")).hexdigest()[:12]
+            digest = hashlib.sha1(f"{self.title}\n{self.text}".encode()).hexdigest()[:12]
             self.id = digest
         return self
 

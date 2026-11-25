@@ -96,5 +96,5 @@ def test_schema_definitions_present():
 
 def test_eval_case_requires_prompt(dataset: Path):
     case = load_cases(dataset / "cases.jsonl")[0]
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         EvalCase(**{**case.model_dump(), "prompt": "  "})

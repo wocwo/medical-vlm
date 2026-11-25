@@ -35,8 +35,9 @@ data/cache/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 
-# 生成的向量索引与评估报告
+# 生成的向量索引、工作流数据库与评估报告
 data/index/
+data/workflow/
 reports/
 
 # 训练输出

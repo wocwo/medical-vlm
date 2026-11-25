@@ -12,8 +12,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from medvlm.config import RAGSettings, resolve_path
 from medvlm.rag.embeddings import Embedder, create_embedder
@@ -55,7 +55,7 @@ class RagEngine:
         *,
         embedder: Embedder | None = None,
         auto_build: bool | None = None,
-    ) -> "RagEngine":
+    ) -> RagEngine:
         """加载已有索引；缺失时可从知识库自动构建（默认仅 hashing 后端这么做）。"""
 
         embedder = embedder or create_embedder(

@@ -88,7 +88,7 @@ class ScriptedPlanner:
         self._queue: list[Decision] = list(decisions)
 
     @classmethod
-    def from_script(cls, raw: str | Path) -> "ScriptedPlanner":
+    def from_script(cls, raw: str | Path) -> ScriptedPlanner:
         return cls(parse_script(raw))
 
     def decide(self, state: AgentState) -> Decision:

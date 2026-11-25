@@ -211,7 +211,7 @@ CaseState(case_id, image_ref, question, phase, facts, tool_results,
 - 40 例幻觉机制集（异常/正常/伪影/对抗各 10 例）与评分脚本 `score_reports.py`；
 - 26 个错误码的 taxonomy + 标注指南 + κ 判定流程；
 - CPU/GPU 双后端、4-bit 量化实测数据、离线部署脚本、doctor 体检；
-- 171 个测试与 CI（3 个 Python 版本）。
+- 264 个测试（含 M2 workflow 25 条）与 CI（3 个 Python 版本）。
 
 ---
 

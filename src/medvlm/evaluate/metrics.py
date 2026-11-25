@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 _TOKEN_RE = re.compile(r"[a-zA-Z]+|[0-9]+(?:\.[0-9]+)?|[\u4e00-\u9fff]")
 
@@ -217,7 +217,7 @@ def batch_evaluate(
         return {}
 
     totals: dict[str, float] = {}
-    for hypothesis, reference in zip(hypotheses, references):
+    for hypothesis, reference in zip(hypotheses, references, strict=False):
         for key, value in evaluate_report(hypothesis, reference).items():
             totals[key] = totals.get(key, 0.0) + value
     return {key: round(total / len(hypotheses), 4) for key, total in totals.items()}

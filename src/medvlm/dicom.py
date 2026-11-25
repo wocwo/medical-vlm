@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 from PIL import Image
 
@@ -81,7 +82,7 @@ def is_dicom(data: bytes) -> bool:
     return len(data) > 132 and data[128:132] == b"DICM"
 
 
-def read_dicom(path: Union[str, Path]) -> Any:
+def read_dicom(path: str | Path) -> Any:
     pydicom = _require_pydicom()
     file_path = Path(path)
     if not file_path.is_file():
@@ -99,10 +100,8 @@ def deidentify(dataset: Any) -> list[str]:
             removed.append(name)
 
     # 未在清单里的私有标签也可能含 PHI
-    try:
+    with contextlib.suppress(Exception):  # pragma: no cover - 不同 pydicom 版本的边界情况
         dataset.remove_private_tags()
-    except Exception:  # pragma: no cover - 不同 pydicom 版本的边界情况
-        pass
 
     # 自由文本字段容易残留姓名/住院号，清空而不是删除，保持结构可读
     for name in ("StudyDescription", "SeriesDescription", "ImageComments"):
@@ -141,7 +140,7 @@ def _auto_window(dataset: Any) -> tuple[float, float] | None:
 
 
 def dicom_to_image(
-    path: Union[str, Path],
+    path: str | Path,
     *,
     preset: str | None = None,
     anonymize: bool = True,
@@ -177,7 +176,7 @@ def dicom_to_image(
     )
 
 
-def anonymized_copy(src: Union[str, Path], dst: Union[str, Path]) -> list[str]:
+def anonymized_copy(src: str | Path, dst: str | Path) -> list[str]:
     """生成去标识化副本，用于归档/共享。返回被移除的字段名。"""
 
     dataset = read_dicom(src)

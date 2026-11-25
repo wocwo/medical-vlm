@@ -161,7 +161,7 @@ class QwenVLModel:
 
         trimmed = [
             out_ids[len(in_ids) :]
-            for in_ids, out_ids in zip(inputs.input_ids, generated)
+            for in_ids, out_ids in zip(inputs.input_ids, generated, strict=False)
         ]
         return self.processor.batch_decode(
             trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False

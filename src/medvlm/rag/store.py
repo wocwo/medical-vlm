@@ -21,14 +21,14 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, Sequence
 
 import numpy as np
 
-from medvlm.rag.embeddings import Embedder, TOKENIZER_VERSION, informative_tokens
+from medvlm.rag.embeddings import TOKENIZER_VERSION, Embedder, informative_tokens
 from medvlm.rag.kb import KBDocument
 
 MANIFEST_VERSION = 2
@@ -88,7 +88,7 @@ class VectorStore:
         )
 
     @classmethod
-    def load(cls, index_dir: str | Path) -> "VectorStore":
+    def load(cls, index_dir: str | Path) -> VectorStore:
         directory = Path(index_dir)
         manifest_path = directory / MANIFEST_FILE
         if not manifest_path.exists():
@@ -130,7 +130,7 @@ class VectorStore:
         embedder: Embedder,
         *,
         rebuild: bool = False,
-    ) -> "VectorStore":
+    ) -> VectorStore:
         directory = Path(index_dir)
         if cls.exists(directory) and not rebuild:
             store = cls.load(directory)
@@ -240,7 +240,9 @@ class VectorStore:
                             + 0.3 * _idf_mass(query_tokens & title_tokens, self._idf)
                         )
                         / mass
-                        for body_tokens, title_tokens in zip(self._token_sets, self._title_sets)
+                        for body_tokens, title_tokens in zip(
+                            self._token_sets, self._title_sets, strict=False
+                        )
                     ],
                     dtype=np.float32,
                 )

@@ -16,13 +16,13 @@ help:
 	@echo "clean        清理缓存与生成物"
 
 install:
-	$(PY) -m pip install -e ".[dev]"
+	$(PY) -m pip install -e ".[dev,workflow]"
 
 install-vl:
 	$(PY) -m pip install -e ".[dev,vl,embed,dicom]"
 
 install-all:
-	$(PY) -m pip install -e ".[vl,embed,faiss,dicom,ui,dev]"
+	$(PY) -m pip install -e ".[vl,embed,faiss,dicom,ui,dev,workflow]"
 
 test:
 	$(PY) -m pytest
@@ -55,5 +55,5 @@ docker:
 	docker compose up --build
 
 clean:
-	rm -rf .pytest_cache .ruff_cache reports data/index
+	rm -rf .pytest_cache .ruff_cache reports data/index data/workflow
 	find . -name "__pycache__" -type d -prune -exec rm -rf {} +

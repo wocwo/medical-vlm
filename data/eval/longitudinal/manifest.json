@@ -1,0 +1,407 @@
+{
+  "version": "1.0.0",
+  "generated_by": "scripts/generate_longitudinal_cases.py",
+  "description": "20 例合成纵向头颅 CT（10 进展 / 4 好转 / 4 稳定 / 2 吸收）",
+  "cases": [
+    {
+      "case_id": "long-progress-01",
+      "patient_id": "patient-01",
+      "current_image": "images/patient-01-current.png",
+      "prior_image": "images/patient-01-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 7,
+        "current_radius_px": 12,
+        "expected_direction": "larger",
+        "center_px": [
+          105,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-02",
+      "patient_id": "patient-02",
+      "current_image": "images/patient-02-current.png",
+      "prior_image": "images/patient-02-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 8,
+        "current_radius_px": 13,
+        "expected_direction": "larger",
+        "center_px": [
+          151,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-03",
+      "patient_id": "patient-03",
+      "current_image": "images/patient-03-current.png",
+      "prior_image": "images/patient-03-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 9,
+        "current_radius_px": 14,
+        "expected_direction": "larger",
+        "center_px": [
+          105,
+          122
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-04",
+      "patient_id": "patient-04",
+      "current_image": "images/patient-04-current.png",
+      "prior_image": "images/patient-04-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 7,
+        "current_radius_px": 15,
+        "expected_direction": "larger",
+        "center_px": [
+          151,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-05",
+      "patient_id": "patient-05",
+      "current_image": "images/patient-05-current.png",
+      "prior_image": "images/patient-05-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 8,
+        "current_radius_px": 12,
+        "expected_direction": "larger",
+        "center_px": [
+          105,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-06",
+      "patient_id": "patient-06",
+      "current_image": "images/patient-06-current.png",
+      "prior_image": "images/patient-06-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 9,
+        "current_radius_px": 13,
+        "expected_direction": "larger",
+        "center_px": [
+          151,
+          122
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-07",
+      "patient_id": "patient-07",
+      "current_image": "images/patient-07-current.png",
+      "prior_image": "images/patient-07-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 7,
+        "current_radius_px": 14,
+        "expected_direction": "larger",
+        "center_px": [
+          105,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-08",
+      "patient_id": "patient-08",
+      "current_image": "images/patient-08-current.png",
+      "prior_image": "images/patient-08-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 8,
+        "current_radius_px": 15,
+        "expected_direction": "larger",
+        "center_px": [
+          151,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-09",
+      "patient_id": "patient-09",
+      "current_image": "images/patient-09-current.png",
+      "prior_image": "images/patient-09-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 9,
+        "current_radius_px": 12,
+        "expected_direction": "larger",
+        "center_px": [
+          105,
+          122
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-progress-10",
+      "patient_id": "patient-10",
+      "current_image": "images/patient-10-current.png",
+      "prior_image": "images/patient-10-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 7,
+        "current_radius_px": 13,
+        "expected_direction": "larger",
+        "center_px": [
+          151,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-improve-01",
+      "patient_id": "patient-11",
+      "current_image": "images/patient-11-current.png",
+      "prior_image": "images/patient-11-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 13,
+        "current_radius_px": 7,
+        "expected_direction": "smaller",
+        "center_px": [
+          105,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-improve-02",
+      "patient_id": "patient-12",
+      "current_image": "images/patient-12-current.png",
+      "prior_image": "images/patient-12-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 14,
+        "current_radius_px": 8,
+        "expected_direction": "smaller",
+        "center_px": [
+          151,
+          122
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-improve-03",
+      "patient_id": "patient-13",
+      "current_image": "images/patient-13-current.png",
+      "prior_image": "images/patient-13-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 15,
+        "current_radius_px": 7,
+        "expected_direction": "smaller",
+        "center_px": [
+          105,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-improve-04",
+      "patient_id": "patient-14",
+      "current_image": "images/patient-14-current.png",
+      "prior_image": "images/patient-14-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 13,
+        "current_radius_px": 8,
+        "expected_direction": "smaller",
+        "center_px": [
+          151,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-stable-01",
+      "patient_id": "patient-15",
+      "current_image": "images/patient-15-current.png",
+      "prior_image": "images/patient-15-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 9,
+        "current_radius_px": 9,
+        "expected_direction": "stable",
+        "center_px": [
+          105,
+          122
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-stable-02",
+      "patient_id": "patient-16",
+      "current_image": "images/patient-16-current.png",
+      "prior_image": "images/patient-16-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 10,
+        "current_radius_px": 10,
+        "expected_direction": "stable",
+        "center_px": [
+          151,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-stable-03",
+      "patient_id": "patient-17",
+      "current_image": "images/patient-17-current.png",
+      "prior_image": "images/patient-17-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 11,
+        "current_radius_px": 11,
+        "expected_direction": "stable",
+        "center_px": [
+          105,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-stable-04",
+      "patient_id": "patient-18",
+      "current_image": "images/patient-18-current.png",
+      "prior_image": "images/patient-18-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 9,
+        "current_radius_px": 9,
+        "expected_direction": "stable",
+        "center_px": [
+          151,
+          122
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-resolved-01",
+      "patient_id": "patient-19",
+      "current_image": "images/patient-19-current.png",
+      "prior_image": "images/patient-19-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 10,
+        "current_radius_px": 0,
+        "expected_direction": "resolved",
+        "center_px": [
+          105,
+          126
+        ],
+        "spacing_mm": 1.0
+      }
+    },
+    {
+      "case_id": "long-resolved-02",
+      "patient_id": "patient-20",
+      "current_image": "images/patient-20-current.png",
+      "prior_image": "images/patient-20-prior.png",
+      "question": "请对比本次与上一次头颅 CT，病灶范围是增大、缩小还是稳定？",
+      "modality": "CT",
+      "prior_date": "2025-01-15",
+      "current_date": "2025-06-20",
+      "truth": {
+        "prior_radius_px": 11,
+        "current_radius_px": 0,
+        "expected_direction": "resolved",
+        "center_px": [
+          151,
+          130
+        ],
+        "spacing_mm": 1.0
+      }
+    }
+  ]
+}

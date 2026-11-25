@@ -15,13 +15,15 @@ from typing import Any
 
 
 class TraceRecorder:
-    def __init__(self, path: str | Path | None, request_id: str) -> None:
+    def __init__(
+        self, path: str | Path | None, request_id: str, *, append: bool = False
+    ) -> None:
         self.path = Path(path) if path else None
         self.request_id = request_id
         self._handle: Any = None
         if self.path is not None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self._handle = self.path.open("w", encoding="utf-8")
+            self._handle = self.path.open("a" if append else "w", encoding="utf-8")
 
     def event(self, kind: str, **payload: Any) -> None:
         if self._handle is None:
@@ -40,7 +42,7 @@ class TraceRecorder:
             self._handle.close()
             self._handle = None
 
-    def __enter__(self) -> "TraceRecorder":
+    def __enter__(self) -> TraceRecorder:
         return self
 
     def __exit__(self, *exc_info: object) -> None:

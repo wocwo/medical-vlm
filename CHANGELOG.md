@@ -1,5 +1,68 @@
 # 变更记录
 
+## 0.5.0 — M2 纵向病例长程工作流
+
+把“单图、秒级、无状态”的 M1 扩成“同一患者两次检查、可恢复、可人工复核”的长程任务。
+只做一条纵向切片，不扩成平台；M1 的工具、Verifier、Repair 原样复用。
+
+### 新增
+
+- `src/medvlm/workflow/`：
+  - `state.py`：`CaseState` / `CaseStatus`，输入只存图片路径，状态可 JSON 序列化；
+  - `store.py`：manifest 读取、SQLite `cases` / `reviews` 注册表、幂等查询；
+  - `compare.py`：同一 3×3 ROI 网格的面积/HU 差值，overall `larger/smaller/stable/mixed/unavailable`；
+  - `nodes.py`：`load_case → quality → measure → compare → retrieve → draft → review → finalize`；
+  - `graph.py`：LangGraph `StateGraph` + 条件边（质量拒答、safe 跳过复核、拒绝走 END）；
+  - `runner.py`：`run_case` / `resume_case` / `run_batch` / `review_case` / `status`；
+  - `artifacts.py`：`result.json` / `report.md` / `draft.md` / `review.json` / `trace.jsonl`，
+    `--force` 时旧产物归档到 `history/<timestamp>/`；
+- `WorkflowSettings`：`db_path`、`checkpoint_path`、`artifacts_dir`、`max_attempts`、
+  `review_required`、`max_cases`；
+- CLI `medvlm case run|batch|review|status`：`--manifest`、`--case-id`、`--review/--no-review`、
+  `--resume`、`--force`、`--approve/--reject`、`--reviewer`、`--note`、`--json`；
+- optional extra `workflow = langgraph>=1.2,<2 + langgraph-checkpoint-sqlite>=3.1,<4`；
+- `scripts/generate_longitudinal_cases.py`：20 个合成病例（10 进展 / 4 好转 / 4 稳定 / 2 吸收），
+  40 张 256×256 PNG，固定种子 20251125；
+- `tests/test_workflow.py` 25 条：store/manifest/compare、单例、批量跳过、review approve/reject、
+  节点失败恢复、批内 failed 恢复、CLI run/status/review/batch、质量拒答、未知病例、force 归档、
+  非法 case_id（路径穿越）。
+
+### 恢复 / 复核语义
+
+- checkpoint 的 `thread_id = case_id#attempt`，每个病例独立线程；
+- `interrupt` 在 review 节点暂停，进程退出后 `case review --approve/--reject` 恢复；
+  `Command(resume=decision)` 会让 review 节点重跑，`interrupt()` 返回 resume 值；
+- 拒绝时 `status=rejected`、`report=None`，不生成最终 `report.md`；
+- `failed` 是可恢复状态：`case run` 不带 `--force` 会先 `resume_case`，从失败节点继续；
+  `case batch --resume` 也先恢复 failed，再做终态跳过；
+- 已完成/已拒绝病例再次执行直接跳过；只有 `--force` 才新建 attempt 并归档旧产物。
+
+### 修复
+
+- `select_context` 是 `RagEngine` 方法而非模块函数，`nodes.retrieve` 已修正；
+- `ReportOutcome.verification` 是 dict，节点不能 `.to_dict()`，已直接透传；
+- 单个 ROI `direction=mixed` 时 `overall` 也应为 `mixed`；
+- `write_artifacts` 清理过期 `report.md`/`draft.md`，并按实际写入返回路径；
+- `resume_case` 只有 `"review" in snapshot.next` 才要求 decision，其余节点直接续跑。
+
+### 实测（mock，本机）
+
+| 项 | 结果 |
+| --- | --- |
+| 20 例批量 | 20/20 completed、0 failed、0 refused、attempts=1 |
+| 方向一致性 | `larger=10, smaller=6（含 2 例 resolved）, stable=4`，按分组与 manifest truth 一致 |
+| 幂等 | 同 DB 再跑 batch：`skipped=20` |
+| 人工复核 | `long-progress-01` 首次 `awaiting_review`，approve 后 completed |
+| 崩溃恢复 | draft 节点模拟 `RuntimeError` 后 `failed`，`case run` 恢复 completed，attempts=1 |
+| 全量测试 | **264 passed, 2 skipped（15.30 s）** |
+| workflow 专项 | 25 passed |
+
+已知限制：v1 顺序执行，无并行/队列/多用户；SQLite 单写者；`max_attempts` 只限制
+新建 attempt（普通 resume 不增加 attempts，但 failed 达到上限后不再自动恢复，需要
+`--force`），没有自动重试/熔断；review 只支持
+approve/reject，不支持编辑报告；真实 2B 模型的鉴别诊断仍弱；无真实 PHI/PACS/临床验证。
+详见 `docs/agent/M2-IMPLEMENTATION.md` §7。
+
 ## 0.4.0 — M1 有界工具循环 Agent
 
 把 `pipeline.py` 写死的“质量检查 → 测量 → 检索 → 生成”换成

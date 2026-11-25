@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import io
 from pathlib import Path
-from typing import Union
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -76,7 +75,7 @@ def decode_image(
 
 
 def load_image(
-    path: Union[str, Path],
+    path: str | Path,
     *,
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_pixels: int = DEFAULT_MAX_PIXELS,

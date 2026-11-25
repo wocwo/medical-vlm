@@ -138,7 +138,7 @@ def _caption_of(item: dict) -> str:
     return str(caption).strip()
 
 
-def _to_rgb(image) -> "object":
+def _to_rgb(image) -> object:
     from PIL import Image
 
     if isinstance(image, Image.Image):

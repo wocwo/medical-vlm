@@ -15,7 +15,8 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from typing import Protocol, Sequence, runtime_checkable
+from collections.abc import Sequence
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -25,7 +26,7 @@ _WORD_RE = re.compile(rf"[{_CJK}]|[a-zA-Z]+|[0-9]+(?:\.[0-9]+)?")
 # 中文虚词/高频字与英文停用词：它们在余弦相似度里只贡献噪声
 STOPWORDS = {
     "的", "了", "是", "在", "有", "和", "与", "及", "或", "等", "这", "那", "其", "为",
-    "了", "着", "过", "也", "都", "就", "而", "并", "但", "如", "何", "什", "么", "怎",
+    "着", "过", "也", "都", "就", "而", "并", "但", "如", "何", "什", "么", "怎",
     "样", "哪", "些", "个", "我", "你", "他", "她", "它", "们", "吗", "呢", "吧", "啊",
     "请", "帮", "张", "下", "上", "中", "内", "外", "可", "以", "不", "没", "说", "依", "据",
     # 报告套话里的高频单字：「征象」「显示」「图像」几乎每条知识都有，匹配上不代表相关
@@ -33,7 +34,7 @@ STOPWORDS = {
     # 报告类套话，几乎出现在每条知识里，对检索没有区分度
     "表现", "征象", "说明", "依据", "特点", "处理", "检查", "显示", "可见",
     "什么", "怎么", "如何", "是否", "可以", "需要", "请问", "帮我", "一下",
-    "这张", "那张", "有没", "没有", "怎么", "怎样",
+    "这张", "那张", "有没", "没有", "怎样",
     "the", "a", "an", "of", "and", "or", "to", "in", "on", "for", "with", "is", "are",
     "was", "were", "be", "by", "as", "at", "from", "this", "that", "these", "those",
     "it", "its", "can", "could", "should", "would", "may", "might", "do", "does", "did",

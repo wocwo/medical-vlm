@@ -17,9 +17,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import yaml
 
@@ -185,6 +186,24 @@ class AgentSettings:
 
 
 @dataclass
+class WorkflowSettings:
+    """M2 纵向病例工作流配置。"""
+
+    db_path: Path = Path("data/workflow/cases.sqlite")
+    checkpoint_path: Path = Path("data/workflow/checkpoints.sqlite")
+    artifacts_dir: Path = Path("reports/cases")
+    max_attempts: int = 3
+    review_required: bool = False
+    max_cases: int = 20
+
+    def validate(self) -> None:
+        if self.max_attempts <= 0:
+            raise ValueError("workflow.max_attempts 必须为正数")
+        if self.max_cases <= 0:
+            raise ValueError("workflow.max_cases 必须为正数")
+
+
+@dataclass
 class Settings:
     """应用总配置。"""
 
@@ -193,16 +212,24 @@ class Settings:
     server: ServerSettings = field(default_factory=ServerSettings)
     safety: SafetySettings = field(default_factory=SafetySettings)
     agent: AgentSettings = field(default_factory=AgentSettings)
+    workflow: WorkflowSettings = field(default_factory=WorkflowSettings)
     log_level: str = "INFO"
     seed: int = 42
 
-    def validate(self) -> "Settings":
-        for section in (self.model, self.rag, self.server, self.safety, self.agent):
+    def validate(self) -> Settings:
+        for section in (
+            self.model,
+            self.rag,
+            self.server,
+            self.safety,
+            self.agent,
+            self.workflow,
+        ):
             section.validate()
         return self
 
     @classmethod
-    def load(cls, path: str | Path | None = None, *, env: Mapping[str, str] | None = None) -> "Settings":
+    def load(cls, path: str | Path | None = None, *, env: Mapping[str, str] | None = None) -> Settings:
         """加载配置：默认值 → YAML → 环境变量。"""
 
         settings = cls()
@@ -229,6 +256,7 @@ class Settings:
             "server": _as_dict(self.server),
             "safety": _as_dict(self.safety),
             "agent": _as_dict(self.agent),
+            "workflow": _as_dict(self.workflow),
             "log_level": self.log_level,
             "seed": self.seed,
         }

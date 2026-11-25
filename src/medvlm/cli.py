@@ -137,6 +137,63 @@ def build_parser() -> argparse.ArgumentParser:
     agent_run.add_argument("--max-tool-calls", type=int, help="覆盖最大工具调用次数")
     agent_run.add_argument("--max-per-tool", type=int, help="覆盖单工具最大调用次数")
 
+    case = subparsers.add_parser("case", help="M2 纵向病例工作流（LangGraph）")
+    case_sub = case.add_subparsers(dest="case_command", required=True)
+    case_common = argparse.ArgumentParser(add_help=False)
+    case_common.add_argument("--manifest", help="病例 manifest JSON")
+    case_common.add_argument("--db", help="病例注册表 SQLite 路径")
+    case_common.add_argument("--artifacts-dir", help="每例产物目录")
+    review_group = case_common.add_mutually_exclusive_group()
+    review_group.add_argument(
+        "--review", dest="review", action="store_true", help="本次运行强制人工复核"
+    )
+    review_group.add_argument(
+        "--no-review", dest="review", action="store_false", help="跳过人工复核"
+    )
+    case_common.set_defaults(review=None)
+
+    case_run = case_sub.add_parser(
+        "run",
+        parents=[common, model_group, rag_group, case_common],
+        help="运行单个纵向病例",
+    )
+    case_run.add_argument("--mock", action="store_true", help="强制使用 mock 后端")
+    case_run.add_argument("--case-id", required=True, help="manifest 中的 case_id")
+    case_run.add_argument("--force", action="store_true", help="强制重跑并归档旧产物")
+    case_run.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    case_batch = case_sub.add_parser(
+        "batch",
+        parents=[common, model_group, rag_group, case_common],
+        help="顺序运行 manifest 中的病例",
+    )
+    case_batch.add_argument("--mock", action="store_true", help="强制使用 mock 后端")
+    case_batch.add_argument("--resume", action="store_true", help="从 checkpoint 继续")
+    case_batch.add_argument("--force", action="store_true", help="强制重跑全部病例")
+    case_batch.add_argument("--max-cases", type=int, help="最多处理多少例")
+    case_batch.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    case_review = case_sub.add_parser(
+        "review",
+        parents=[common, case_common],
+        help="对 awaiting_review 的病例执行 approve/reject",
+    )
+    case_review.add_argument("--case-id", required=True)
+    decision = case_review.add_mutually_exclusive_group(required=True)
+    decision.add_argument("--approve", action="store_true", help="通过并生成最终报告")
+    decision.add_argument("--reject", action="store_true", help="拒绝本次报告")
+    case_review.add_argument("--reviewer", default="", help="复核人")
+    case_review.add_argument("--note", default="", help="复核意见")
+    case_review.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    case_status = case_sub.add_parser(
+        "status",
+        parents=[common, case_common],
+        help="查看单例或全部病例状态",
+    )
+    case_status.add_argument("--case-id", help="不传则列出全部")
+    case_status.add_argument("--json", action="store_true", help="以 JSON 输出")
+
     return parser
 
 
@@ -159,10 +216,11 @@ def main(argv: list[str] | None = None) -> int:
         "deid": _cmd_deid,
         "doctor": _cmd_doctor,
         "agent": _cmd_agent,
+        "case": _cmd_case,
     }
     try:
         return handlers[args.command](args, settings)
-    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+    except (FileNotFoundError, KeyError, ValueError, RuntimeError) as exc:
         logger.error("%s", exc)
         return 2
 
@@ -218,6 +276,11 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         settings.agent.max_tool_calls = args.max_tool_calls
     if getattr(args, "max_per_tool", None):
         settings.agent.max_per_tool = args.max_per_tool
+
+    if getattr(args, "db", None):
+        settings.workflow.db_path = Path(args.db)
+    if getattr(args, "artifacts_dir", None):
+        settings.workflow.artifacts_dir = Path(args.artifacts_dir)
 
     return settings.validate()
 
@@ -338,6 +401,114 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
     else:
         print(result.to_markdown())
     return 0 if result.status in {"completed", "refused"} else 1
+
+
+def _cmd_case(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        from medvlm.workflow import CaseRunner
+        from medvlm.workflow.store import find_case, load_manifest
+    except ImportError as exc:  # pragma: no cover - 依赖缺失时的友好提示
+        raise RuntimeError(
+            "M2 工作流需要可选依赖：pip install -e '.[workflow]'"
+        ) from exc
+
+    command = args.case_command
+    runner: CaseRunner
+    if command in {"run", "batch"}:
+        from medvlm.factory import build_rag
+        from medvlm.models import create_model
+
+        model = create_model(settings.model)
+        rag = build_rag(settings) if settings.rag.enabled else None
+        runner = CaseRunner(settings, model=model, rag=rag)
+    else:
+        runner = CaseRunner(settings, rag=None)
+
+    try:
+        if command == "run":
+            specs = load_manifest(args.manifest)
+            spec = find_case(specs, args.case_id)
+            payload = runner.run_case(spec, review=args.review, force=args.force)
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(_format_case_summary(payload))
+                if payload.get("report"):
+                    print("\n" + str(payload["report"]))
+            return 1 if payload.get("status") == "failed" else 0
+
+        if command == "batch":
+            specs = load_manifest(args.manifest)
+            summary = runner.run_batch(
+                specs,
+                resume=args.resume,
+                force=args.force,
+                review=args.review,
+                max_cases=args.max_cases,
+            )
+            if args.json:
+                print(json.dumps(summary, ensure_ascii=False, indent=2))
+            else:
+                for item in summary["results"]:
+                    print(_format_case_summary(item))
+                print(
+                    "汇总: total={total} completed={completed} refused={refused} "
+                    "rejected={rejected} failed={failed} awaiting={awaiting_review} "
+                    "skipped={skipped}".format(**summary)
+                )
+            return 1 if summary["failed"] else 0
+
+        if command == "review":
+            decision = "approve" if args.approve else "reject"
+            payload = runner.review_case(
+                args.case_id,
+                decision,
+                reviewer=args.reviewer,
+                note=args.note,
+            )
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(_format_case_summary(payload))
+            return 1 if payload.get("status") == "failed" else 0
+
+        if command == "status":
+            payload = runner.status(args.case_id)
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            elif isinstance(payload, list):
+                if not payload:
+                    print("暂无病例。")
+                for item in payload:
+                    print(_format_case_summary(item))
+            else:
+                print(_format_case_summary(payload))
+            return 0
+
+        raise ValueError(f"未知 case 子命令: {command}")  # pragma: no cover
+    finally:
+        runner.close()
+
+
+def _format_case_summary(payload: dict) -> str:
+    if not isinstance(payload, dict):
+        return str(payload)
+    parts = [
+        str(payload.get("case_id") or "?"),
+        str(payload.get("status") or "?"),
+    ]
+    if payload.get("patient_id"):
+        parts.append(f"patient={payload['patient_id']}")
+    if payload.get("attempts") is not None:
+        parts.append(f"attempts={payload['attempts']}")
+    if payload.get("safe_mode"):
+        parts.append("safe_mode")
+    review = payload.get("review") or {}
+    if review:
+        parts.append(f"review={review.get('decision')}")
+    if payload.get("error"):
+        parts.append(f"error={payload['error']}")
+    return "  ".join(parts)
 
 
 def _cmd_rag_query(args: argparse.Namespace, settings: Settings) -> int:
