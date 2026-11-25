@@ -63,6 +63,8 @@ def score(dataset: Path, reports_path: Path, settings: Settings) -> dict:
         "numeric_ungrounded": 0,
         "citations": 0,
         "citation_invalid": 0,
+        "duplicate_replacement_lines": 0,
+        "dangling_lines": 0,
     }
 
     for report in reports:
@@ -87,6 +89,13 @@ def score(dataset: Path, reports_path: Path, settings: Settings) -> dict:
                 metrics["refused"] += 1
         if report.get("safe_mode"):
             metrics["safe_mode"] += 1
+
+        replacement_lines = [line for line in text.splitlines() if "未获得支持该所见" in line]
+        if len(replacement_lines) > 1:
+            metrics["duplicate_replacement_lines"] += len(replacement_lines) - 1
+        metrics["dangling_lines"] += sum(
+            1 for line in text.splitlines() if line.strip().endswith(("约", "值", "，", ","))
+        )
 
         numeric = check_numeric(text, facts)
         claims = [claim for claim in extract_numeric_claims(text) if claim.unit != "%"]

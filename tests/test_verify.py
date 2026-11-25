@@ -86,6 +86,28 @@ def test_red_flags_require_emergency_action():
     assert check_red_flags("患者剧烈头痛", "建议立即急诊就医。", terms).status == "pass"
 
 
+def test_structure_rejects_empty_section():
+    text = "### 影像所见\n### 鉴别诊断\n- 无。\n### 建议\n- 复查。"
+    result = check_structure(text)
+    assert result.status == "fail"
+    assert any("段落为空" in detail for detail in result.details)
+
+
+def test_zero_area_claim_fails_against_measured_area():
+    facts = [RoiStat("r1c1", mean_hu=62.0, p95_hu=78.0, max_hu=82.0, high_area_mm2=210.0)]
+    assert check_numeric("血肿面积为 0.0 mm²。", facts).status == "fail"
+    assert check_numeric("未见出血，面积为 0.0 mm²。", facts).status == "pass"
+
+
+def test_structure_accepts_bold_headers():
+    text = (
+        "**影像所见**：\n- 未见明显异常，脑室系统形态正常。\n\n"
+        "**鉴别诊断**：\n- 依据不足。\n\n"
+        "**建议**：\n- 建议一年后复查。"
+    )
+    assert check_structure(text).status == "pass"
+
+
 def test_verify_report_aggregates_blocking_failures(settings: Settings):
     report = "### 影像所见\n可见高密度影，CT 值约 70 HU。\n### 鉴别诊断\n出血。\n### 建议\n复查。"
     result = verify_report(

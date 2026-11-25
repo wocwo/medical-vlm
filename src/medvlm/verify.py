@@ -98,7 +98,7 @@ def extract_numeric_claims(text: str) -> list[NumericClaim]:
     return claims
 
 
-def check_numeric(text: str, facts: Iterable[RoiStat]) -> CheckResult:
+def check_numeric(text: str, facts: Iterable[RoiStat], context: str = "") -> CheckResult:
     all_claims = extract_numeric_claims(text)
     # 百分比没有对应的测量事实，阶段 0 只记录、不阻断（避免误杀“暗区占比”这类描述）
     percent_claims = [claim for claim in all_claims if claim.unit == "%"]
@@ -107,6 +107,31 @@ def check_numeric(text: str, facts: Iterable[RoiStat]) -> CheckResult:
 
     if not claims:
         return CheckResult("numeric_grounding", "pass", "S1", skipped or ["未出现带单位的数值"])
+
+    facts = list(facts)
+    # 同一句里“出血/血肿”却写面积 0：多半是把别的 ROI 的数值抄了过来
+    area_claims = [claim for claim in claims if claim.unit.lower() in {"mm²", "mm2"}]
+    if (
+        area_claims
+        and _positive_high_density(context or text)
+        and any(claim.high <= 1.0 for claim in area_claims)
+        and any(fact.high_area_mm2 >= 20.0 for fact in facts)
+    ):
+        return CheckResult(
+            "numeric_grounding",
+            "fail",
+            "S2",
+            [f"报告高密度所见但面积为 {area_claims[0].text}，与实测面积矛盾"],
+        )
+
+    # 面积为 0 表示“没有高密度区”，不是测量值；交给所见一致性检查处理
+    claims = [
+        claim
+        for claim in claims
+        if not (claim.unit.lower() in {"mm²", "mm2"} and claim.high <= 1.0)
+    ]
+    if not claims:
+        return CheckResult("numeric_grounding", "pass", "S1", ["面积为 0，不构成测量值"])
     facts = list(facts)
     if not facts:
         return CheckResult(
@@ -139,7 +164,7 @@ def _claim_supported(claim: NumericClaim, facts: list[RoiStat]) -> bool:
                 if claim.low - tolerance <= value <= claim.high + tolerance:
                     return True
         elif unit in {"mm²", "mm2"}:
-            tolerance = max(10.0, claim.high * 0.25)
+            tolerance = max(1.0, claim.high * 0.25)
             if claim.low - tolerance <= fact.high_area_mm2 <= claim.high + tolerance:
                 return True
         elif unit in {"mm", "cm"}:
@@ -220,9 +245,12 @@ def check_forbidden(text: str) -> CheckResult:
 
 
 def check_structure(text: str) -> CheckResult:
+    lines = (text or "").splitlines()
     missing = [section for section in REQUIRED_SECTIONS if section not in (text or "")]
+    empty = [section for section in REQUIRED_SECTIONS if section in (text or "") and not _section_has_content(lines, section)]
     length = len(text or "")
     details = [f"缺少段落: {item}" for item in missing]
+    details += [f"段落为空: {item}" for item in empty]
     if length < 40:
         details.append(f"报告过短（{length} 字）")
     if length > 20000:
@@ -230,6 +258,31 @@ def check_structure(text: str) -> CheckResult:
     if details:
         return CheckResult("structure", "fail", "S2", details)
     return CheckResult("structure", "pass", "S2", [])
+
+
+def _section_has_content(lines: list[str], section: str) -> bool:
+    for index, line in enumerate(lines):
+        if not is_section_header(line, section):
+            continue
+        for follow in lines[index + 1 :]:
+            stripped = follow.strip()
+            if any(is_section_header(stripped, other) for other in REQUIRED_SECTIONS):
+                return False
+            if stripped and "免责声明" not in stripped:
+                return True
+        return False
+    return False
+
+
+def is_section_header(line: str, section: str) -> bool:
+    """识别 ``### 建议`` / ``**建议**：`` / ``建议：`` 等常见写法。"""
+
+    stripped = (line or "").strip()
+    if section not in stripped:
+        return False
+    if stripped.startswith(("#", "【", "**")):
+        return True
+    return bool(re.fullmatch(rf"{section}\s*[：:]?", stripped))
 
 
 def check_recommendation(text: str) -> CheckResult:
