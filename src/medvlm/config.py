@@ -157,6 +157,34 @@ class SafetySettings:
 
 
 @dataclass
+class AgentSettings:
+    """M1 有界工具循环配置。"""
+
+    planner: str = "rule"  # rule | fake | scripted
+    max_steps: int = 12
+    max_tool_calls: int = 16
+    max_per_tool: int = 3
+    max_wall_time_s: float = 180.0
+    # 报告比普通问答长；2B 模型在 128 token 下常被截断
+    report_max_tokens: int = 256
+    trace_dir: Path = Path("reports/traces")
+
+    def validate(self) -> None:
+        if self.planner not in {"rule", "fake", "scripted"}:
+            raise ValueError(f"未知 planner: {self.planner!r}（可选 rule / fake / scripted）")
+        if self.max_steps <= 0:
+            raise ValueError("agent.max_steps 必须为正数")
+        if self.max_tool_calls <= 0:
+            raise ValueError("agent.max_tool_calls 必须为正数")
+        if self.max_per_tool <= 0:
+            raise ValueError("agent.max_per_tool 必须为正数")
+        if self.max_wall_time_s <= 0:
+            raise ValueError("agent.max_wall_time_s 必须为正数")
+        if self.report_max_tokens <= 0:
+            raise ValueError("agent.report_max_tokens 必须为正数")
+
+
+@dataclass
 class Settings:
     """应用总配置。"""
 
@@ -164,11 +192,12 @@ class Settings:
     rag: RAGSettings = field(default_factory=RAGSettings)
     server: ServerSettings = field(default_factory=ServerSettings)
     safety: SafetySettings = field(default_factory=SafetySettings)
+    agent: AgentSettings = field(default_factory=AgentSettings)
     log_level: str = "INFO"
     seed: int = 42
 
     def validate(self) -> "Settings":
-        for section in (self.model, self.rag, self.server, self.safety):
+        for section in (self.model, self.rag, self.server, self.safety, self.agent):
             section.validate()
         return self
 
@@ -199,6 +228,7 @@ class Settings:
             "rag": _as_dict(self.rag),
             "server": _as_dict(self.server),
             "safety": _as_dict(self.safety),
+            "agent": _as_dict(self.agent),
             "log_level": self.log_level,
             "seed": self.seed,
         }

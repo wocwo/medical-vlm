@@ -135,12 +135,38 @@ python -m medvlm serve --config configs/serve.yaml
 | `src/medvlm/rag/` | 知识库加载、可插拔 embedding、可增量向量库、混合检索、提示词构建 |
 | `src/medvlm/models/` | `mock` 与 `qwen2_5_vl` 两个后端，统一 `generate` 协议 |
 | `src/medvlm/pipeline.py` | 业务主流程（与 HTTP / UI / CLI 解耦） |
+| `src/medvlm/agent/` | 有界工具循环 Agent：Planner、工具注册表、预算、trace |
 | `src/medvlm/safety.py` | 免责声明、危险信号、输出后处理 |
 | `src/medvlm/evaluate/` | 中文可用指标 + 离线基准与报告 |
 | `src/medvlm/server/` | FastAPI 应用与 Gradio 界面 |
-| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid` |
+| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid/doctor/agent` |
 
 更细的设计取舍见 [docs/architecture.md](docs/architecture.md)。
+
+## Agent 运行时（M1）
+
+`pipeline.py` 的顺序是写死的；`agent/` 把它换成
+“Planner 决策 → Runtime 执行一个工具 → Fact 回灌 → 再决策”的有界循环。
+同一张图换个脚本就是另一条工具序列，这是 Agent 与固定流水线的唯一硬区别。
+
+```bash
+python -m medvlm agent run \
+  --mock --no-rag \
+  --image data/eval/hallucination/images/syn-abn-001.png \
+  --prompt "这张头颅 CT 有没有出血征象？" \
+  --planner fake \
+  --script "imaging.quality,imaging.measure,safety.red_flags,finalize" \
+  --out reports/demo --json
+```
+
+产物：`result.json`（状态/报告/facts/verification）、`report.md`、`trace.jsonl`
+（逐步 decision/tool_result/step_end）。默认预算 `12` 步、`16` 次工具调用、
+单工具 `3` 次、墙钟 `180 s`，另有“连续 2 步无新事实”强制收尾。
+
+实测（无 GPU，mock）：4 步、23 ms；真实 4-bit 2B：4 步、约 2.3 s（无 RAG），
+5 步、约 6.4 s（开 RAG）。
+设计与差异见 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)，
+测试 `tests/test_agent.py`（44 条）。
 
 ## API
 
@@ -254,19 +280,21 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 
 ## 路线图
 
-**下一步：把流水线升级为 Agent。** 完整计划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)
-（6 个里程碑、工具契约、运行时规格、四层评测、风险登记册），
-面试讲解版见 [docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，
-首个架构决策见 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
+**M1 已完成：有界工具循环 Agent。** 当前实现与任务书差异见
+[docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)；
+完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，首个架构决策见
+[ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 
 后续技术路线：
 
-1. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，替换掉所有
+1. **真 LLM Planner**：接一个可解释的 planner，用同一套工具/预算做“规则 vs LLM”的配对评测；
+2. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，替换掉所有
    「感觉上不错」的描述。
-2. **序列级影像**：DICOM series → 多帧/多期相输入，支持同一检查的既往对比。
-3. **检索增强的评估**：量化 RAG 的增益（同一条样本开/关 RAG 的配对比较），而不是只看单侧指标。
-4. **推理加速**：vLLM / TensorRT-LLM 后端，把 `VisionLanguageModel` 协议作为接入点。
-5. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理。
+3. **序列级影像**：DICOM series → 多帧/多期相输入，支持同一检查的既往对比。
+4. **检索增强的评估**：量化 RAG 的增益（同一条样本开/关 RAG 的配对比较），而不是只看单侧指标。
+5. **推理加速**：vLLM / TensorRT-LLM 后端，把 `VisionLanguageModel` 协议作为接入点。
+6. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理。
 
 ## 许可证
 

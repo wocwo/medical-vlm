@@ -110,6 +110,33 @@ def build_parser() -> argparse.ArgumentParser:
         "doctor", parents=[common, model_group, rag_group], help="部署前体检：环境/显存/模型/索引"
     )
 
+    agent = subparsers.add_parser("agent", help="M1 有界工具循环 Agent")
+    agent_sub = agent.add_subparsers(dest="agent_command", required=True)
+    agent_run = agent_sub.add_parser(
+        "run",
+        parents=[common, model_group, rag_group],
+        help="对单张影像运行 Agent（规则 / 脚本 / Fake Planner）",
+    )
+    agent_run.add_argument("--mock", action="store_true", help="强制使用 mock 后端")
+    agent_run.add_argument("--image", required=True, help="影像路径")
+    agent_run.add_argument("--prompt", help="用户问题")
+    agent_run.add_argument("--modality", help="实际检查模态，例如 CT / MRI")
+    agent_run.add_argument(
+        "--planner", choices=["rule", "fake", "scripted"], help="Planner 类型，默认按配置"
+    )
+    agent_run.add_argument(
+        "--script",
+        help="脚本：逗号分隔工具名，或 JSON 列表，或脚本文件路径",
+    )
+    agent_run.add_argument("--trace-out", help="trace JSONL 输出路径")
+    agent_run.add_argument(
+        "--out", help="运行产物目录：写入 result.json / report.md / trace.jsonl"
+    )
+    agent_run.add_argument("--json", action="store_true", help="以 JSON 输出完整结果")
+    agent_run.add_argument("--max-steps", type=int, help="覆盖最大步数")
+    agent_run.add_argument("--max-tool-calls", type=int, help="覆盖最大工具调用次数")
+    agent_run.add_argument("--max-per-tool", type=int, help="覆盖单工具最大调用次数")
+
     return parser
 
 
@@ -131,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         "evaluate": _cmd_evaluate,
         "deid": _cmd_deid,
         "doctor": _cmd_doctor,
+        "agent": _cmd_agent,
     }
     try:
         return handlers[args.command](args, settings)
@@ -181,6 +209,15 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
         settings.server.cors_origins = list(args.cors_origin)
     if getattr(args, "concurrency", None):
         settings.server.concurrency = args.concurrency
+
+    if getattr(args, "planner", None):
+        settings.agent.planner = args.planner
+    if getattr(args, "max_steps", None):
+        settings.agent.max_steps = args.max_steps
+    if getattr(args, "max_tool_calls", None):
+        settings.agent.max_tool_calls = args.max_tool_calls
+    if getattr(args, "max_per_tool", None):
+        settings.agent.max_per_tool = args.max_per_tool
 
     return settings.validate()
 
@@ -250,6 +287,57 @@ def _cmd_diagnose(args: argparse.Namespace, settings: Settings) -> int:
     else:
         print(pipeline.render(result.to_markdown()))
     return 0
+
+
+def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
+    from medvlm.agent import AgentRuntime, RulePlanner, ScriptedPlanner, parse_script
+    from medvlm.factory import build_rag
+    from medvlm.imaging import load_image
+    from medvlm.models import create_model
+
+    image = load_image(args.image, max_pixels=settings.model.max_image_pixels)
+    model = create_model(settings.model)
+    rag = build_rag(settings) if settings.rag.enabled else None
+
+    planner_name = settings.agent.planner
+    if planner_name in {"fake", "scripted"}:
+        raw_script = args.script or "imaging.quality,imaging.measure,safety.red_flags,finalize"
+        planner = ScriptedPlanner(parse_script(raw_script))
+    else:
+        planner = RulePlanner()
+
+    runtime = AgentRuntime(model, rag, settings, planner=planner)
+    from uuid import uuid4
+
+    request_id = f"cli-{uuid4().hex[:10]}"
+    out_dir = Path(args.out) if getattr(args, "out", None) else None
+    if args.trace_out:
+        trace_path = Path(args.trace_out)
+    elif out_dir is not None:
+        trace_path = out_dir / "trace.jsonl"
+    else:
+        trace_path = Path(settings.agent.trace_dir) / f"agent-{request_id}.jsonl"
+    result = runtime.run(
+        image,
+        args.prompt,
+        modality=args.modality,
+        request_id=request_id,
+        trace_path=trace_path,
+    )
+
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "result.json").write_text(
+            json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        (out_dir / "report.md").write_text(result.report + "\n", encoding="utf-8")
+        print(f"运行产物已写入: {out_dir}", file=sys.stderr)
+
+    if args.json:
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(result.to_markdown())
+    return 0 if result.status in {"completed", "refused"} else 1
 
 
 def _cmd_rag_query(args: argparse.Namespace, settings: Settings) -> int:

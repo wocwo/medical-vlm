@@ -27,7 +27,7 @@ NUMERIC_RE = re.compile(
 )
 CITATION_RE = re.compile(r"\[(\d+)\]")
 HIGH_TERMS = ("高密度", "出血", "血肿")
-NEGATIONS = ("未见", "未见明显", "未发现", "无", "排除", "不支持", "阴性")
+NEGATIONS = ("未见", "未见明显", "未发现", "无", "没有", "不存在", "排除", "不支持", "阴性")
 RED_FLAG_ACTIONS = ("急诊", "立即", "就医", "紧急", "危险")
 REQUIRED_SECTIONS = ("影像所见", "鉴别诊断", "建议")
 
@@ -246,8 +246,13 @@ def check_forbidden(text: str) -> CheckResult:
 
 def check_structure(text: str) -> CheckResult:
     lines = (text or "").splitlines()
-    missing = [section for section in REQUIRED_SECTIONS if section not in (text or "")]
-    empty = [section for section in REQUIRED_SECTIONS if section in (text or "") and not _section_has_content(lines, section)]
+    present = {
+        section
+        for section in REQUIRED_SECTIONS
+        if any(is_section_header(line, section) for line in lines)
+    }
+    missing = [section for section in REQUIRED_SECTIONS if section not in present]
+    empty = [section for section in present if not _section_has_content(lines, section)]
     length = len(text or "")
     details = [f"缺少段落: {item}" for item in missing]
     details += [f"段落为空: {item}" for item in empty]
@@ -275,14 +280,26 @@ def _section_has_content(lines: list[str], section: str) -> bool:
 
 
 def is_section_header(line: str, section: str) -> bool:
-    """识别 ``### 建议`` / ``**建议**：`` / ``建议：`` 等常见写法。"""
+    """识别 ``### 建议`` / ``**建议**：`` / ``【建议】`` / ``建议：`` 等写法。
+
+    注意：不能只要“行里出现建议”就算段落，否则免责声明里的
+    “不构成治疗建议”会被误判成「建议」段。
+    """
 
     stripped = (line or "").strip()
-    if section not in stripped:
+    if not stripped:
         return False
-    if stripped.startswith(("#", "【", "**")):
+    candidate = re.sub(r"^#{1,6}\s*", "", stripped).strip()
+    if candidate.startswith("【"):
+        candidate = candidate[1:]
+    if candidate.startswith("**"):
+        candidate = candidate[2:]
+    if not candidate.startswith(section):
+        return False
+    tail = candidate[len(section) :].replace("**", "").strip()
+    if not tail:
         return True
-    return bool(re.fullmatch(rf"{section}\s*[：:]?", stripped))
+    return tail[0] in "：:（(】"
 
 
 def check_recommendation(text: str) -> CheckResult:

@@ -106,6 +106,42 @@ def test_rag_query_rejects_disabled_rag(capsys):
     assert code == 2
 
 
+def test_agent_run_writes_outputs(tmp_path: Path, capsys):
+    out_dir = tmp_path / "run"
+    code = main(
+        [
+            "agent",
+            "run",
+            "--mock",
+            "--no-rag",
+            "--image",
+            str(SAMPLE_IMAGE),
+            "--prompt",
+            "这张 CT 有没有出血？",
+            "--planner",
+            "fake",
+            "--script",
+            "imaging.quality,imaging.measure,finalize",
+            "--out",
+            str(out_dir),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "completed"
+    assert payload["steps"]
+    assert (out_dir / "result.json").exists()
+    assert (out_dir / "report.md").exists()
+    assert (out_dir / "trace.jsonl").exists()
+    events = [
+        json.loads(line)["event"]
+        for line in (out_dir / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert events[0] == "start"
+    assert events[-1] == "end"
+
+
 def test_unknown_command_exits():
     with pytest.raises(SystemExit):
         main(["nope"])

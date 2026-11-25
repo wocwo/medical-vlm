@@ -64,6 +64,8 @@ def test_findings_pass_on_high_density_facts():
 
 def test_findings_detect_negation_against_positive_facts():
     assert check_findings("未见出血征象", HIGH_FACTS).status == "fail"
+    assert check_findings("不存在高密度影", HIGH_FACTS).status == "fail"
+    assert check_findings("没有发现出血征象", HIGH_FACTS).status == "fail"
 
 
 def test_forbidden_phrases_block_diagnosis_and_dose():

@@ -1,5 +1,50 @@
 # 变更记录
 
+## 0.4.0 — M1 有界工具循环 Agent
+
+把 `pipeline.py` 写死的“质量检查 → 测量 → 检索 → 生成”换成
+“Planner 决策 → Runtime 执行一个工具 → Fact 回灌 → 再决策”的有界循环。
+同一张图换脚本就是另一条工具序列；模型、工具与 Verifier 保持不变。
+
+### 新增
+
+- `src/medvlm/agent/`：`types` / `budget` / `state` / `registry` / `tools` /
+  `planner` / `report` / `runtime` / `trace`；
+- 5 个只读工具：`imaging.quality`、`imaging.measure`（2/3/4 网格）、`rag.search`、
+  `safety.red_flags`、`finalize`；
+- 四道预算闸：`max_steps=12`、`max_tool_calls=16`、`max_per_tool=3`、
+  `max_wall_time_s=180`；连续 2 步无新 Fact 强制收尾；
+- Planner 协议 + `RulePlanner` / `ScriptedPlanner` / `Fake`；脚本支持逗号工具名、
+  JSON 列表或文件；
+- JSONL trace：`start/decision/tool_result/step_end/finalize/completed/end`，
+  失败路径也留痕；
+- `AgentSettings` 与 `medvlm agent run`（`--planner`、`--script`、`--out`、
+  `--trace-out`、`--json`）。`--out` 写出 `result.json` / `report.md` / `trace.jsonl`；
+- `ToolRegistry.register`；工具异常统一包成 `ToolResult(ok=False)`，不拖垮循环；
+- 44 条 Agent 测试：契约、预算、注册表、工具、Planner、运行时；含
+  “工具异常后恢复”“40 组随机脚本都在预算内终止”“CLI 产物落盘”。
+
+### 修复
+
+- `verify.check_structure` 改为只认行首标题，避免免责声明里的“治疗建议”被当成
+  「建议」段；真实 Agent 输出现在能正确触发补段；
+- `verify.NEGATIONS` 增加“不存在”“没有”，能拦住“ROI 有高密度、报告却写不存在/没有出血”
+  的 2B 模型错误（实测样本已复现）。
+- 报告生成上限从全局 128 放宽到 `agent.report_max_tokens=256`，减少“建议”段被截断。
+
+### 实测
+
+| 项 | 结果 |
+| --- | --- |
+| mock 演示 | 4 步、23 ms、`completed` |
+| 真实 4-bit 2B | 4 步、约 2.3 s（无 RAG）/ 5 步、约 6.4 s（开 RAG）、`completed` |
+| Agent 专项 | 44 passed |
+| 全量测试 | **234 passed, 7 skipped（约 12 s）** |
+
+已知限制：2B 模型本身能力有限（报告上限已放宽到 256 token），仍爱复述工具事实、
+鉴别诊断偏弱；RulePlanner 仍是人工顺序，只证明“可换”不等于“会规划”。与任务书的差异（无 `store.py`、无工具级
+timeout/cache、无 hypothesis）记录在 `docs/agent/M1-IMPLEMENTATION.md` §6。
+
 ## 0.3.3 — 环状伪影与题干前提检查
 
 0.3.2 残留的唯一禁语命中是环状伪影 `syn-art-008`（`edge≈0.158` 低于 0.20 阈值），
