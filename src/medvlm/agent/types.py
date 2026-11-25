@@ -134,6 +134,7 @@ class AgentResult:
     safe_mode: bool = False
     refusal_reason: str | None = None
     verification: dict[str, Any] | None = None
+    planner_fallback: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -148,6 +149,7 @@ class AgentResult:
             "safe_mode": self.safe_mode,
             "refusal_reason": self.refusal_reason,
             "verification": self.verification,
+            "planner_fallback": self.planner_fallback,
         }
 
     def to_markdown(self) -> str:

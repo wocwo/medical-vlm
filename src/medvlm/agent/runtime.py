@@ -73,6 +73,9 @@ class AgentRuntime:
         state = AgentState(ctx)
         ctx.facts = state.facts
         trace = TraceRecorder(trace_path, request_id)
+        attach_trace = getattr(self.planner, "attach_trace", None)
+        if callable(attach_trace):
+            attach_trace(trace)
         trace.event(
             "start",
             question=ctx.question,
@@ -119,6 +122,7 @@ class AgentRuntime:
             safe_mode=state.safe_mode,
             refusal_reason=state.refusal_reason,
             verification=state.verification,
+            planner_fallback=getattr(self.planner, "fallback_count", 0),
         )
 
     # ------------------------------------------------------------------ 主循环
@@ -244,7 +248,10 @@ class AgentRuntime:
         state.report = str(result.data.get("report") or "")
         state.verification = result.data.get("verification")
         state.safe_mode = bool(result.data.get("safe_mode"))
-        state.finish(status_override or "completed")
+        if status_override:
+            state.finish(status_override)
+        else:
+            state.finish("refused" if state.safe_mode else "completed")
         trace.event("completed", safe_mode=state.safe_mode, report_chars=len(state.report))
 
     def _fallback(self, state: AgentState, reason: str, status: str) -> None:

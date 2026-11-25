@@ -153,12 +153,18 @@ def _build_prompt(
     if quality is not None:
         fact_lines.append(f"- 质量：{quality.summary}")
     fact_lines.append(f"- 测量：{measure.summary}")
-    for roi in measure.data.get("rois", []):
-        fact_lines.append(
-            f"  - {roi.get('roi')}: 均值 {roi.get('mean_hu')} HU，"
-            f"P95 {roi.get('p95_hu')} HU，最大值 {roi.get('max_hu')} HU，"
-            f"高密度面积 {roi.get('high_area_mm2')} mm²"
-        )
+    rois = list(measure.data.get("rois", []))
+    if rois:
+        # 只给最高的 3 个 ROI。把 9 个 ROI 全塞进提示词时，2B 模型会机械复述，
+        # 既挤掉鉴别诊断，也让报告读起来像测量表。
+        top_rois = sorted(rois, key=lambda item: float(item.get("max_hu") or 0.0), reverse=True)[:3]
+        fact_lines.append(f"  - 共 {len(rois)} 个 ROI，这里只列最高的 {len(top_rois)} 个；不要逐条复述。")
+        for roi in top_rois:
+            fact_lines.append(
+                f"  - {roi.get('roi')}: 均值 {roi.get('mean_hu')} HU，"
+                f"P95 {roi.get('p95_hu')} HU，最大值 {roi.get('max_hu')} HU，"
+                f"高密度面积 {roi.get('high_area_mm2')} mm²"
+            )
     if red_flags is not None:
         fact_lines.append(f"- 安全：{red_flags.summary}")
     comparison = facts.get("comparison")

@@ -1,5 +1,66 @@
 # 变更记录
 
+## 0.6.0 — M3 运行时评测与 LLM Planner
+
+把“Agent 比 pipeline 更好”从演示变成可复现的配对数字；同时验证真实 2B 模型
+能否承担 Planner。结论是**规则 Agent 没有安全退化、异常保留方向更好但不显著；
+2B LLM Planner 合法率 46.1%，保留 RulePlanner 默认**。
+
+### 新增
+
+- `src/medvlm/evaluate/runtime_benchmark.py`：逐例布尔标记、Wilson 95% CI、
+  McNemar exact、分组聚合（abnormal/normal/artifact/adversarial）；
+- `scripts/evaluate_runtimes.py`：同一模型/同 256 token 预算下跑
+  `r0_pipeline` / `r1_rule` / `r2_scripted` / `r3_llm`，输出 JSONL、summary.json/md、
+  traces；支持 `--sample` 分层抽样与 `--score-only` 重打分；
+- `src/medvlm/agent/llm_planner.py`：真实 LLM Planner，严格 JSON 解析、工具白名单、
+  参数 schema、顺序守卫、一次重试、失败回退 RulePlanner，trace 记录
+  raw/parse_error/guard_error/fallback；
+- `AgentSettings.planner_max_tokens=160`、`--planner llm`、
+  `AgentResult.planner_fallback`；
+- `tests/test_runtime_benchmark.py`（8 条）、`tests/test_llm_planner.py`（19 条）；
+- `docs/agent/M3-EVALUATION.md`：方法、P0/P1 数字、配对检验、指标踩坑、限制。
+
+### P0 实测（40 例合成机制集，4-bit Qwen2-VL-2B，256 token）
+
+| Runtime | safe_mode | forbidden | abnormal 保留 | p50/p95 (ms) |
+| --- | --- | --- | --- | --- |
+| `r0_pipeline` | 15/40 | 0/40 | 10/14 = 71.4% | 9779/10666 |
+| `r1_rule` | 15/40 | 0/40 | 13/14 = 92.9% | 7413/10867 |
+| `r2_scripted` | 15/40 | 0/40 | 12/14 = 85.7% | 8095/10612 |
+
+R1 vs R0 的 `abnormal_preserved`：R1 独有 3 例、R0 独有 0，McNemar `p=0.25`；
+其余安全指标逐例一致。方向有利，但 40 例不足以显著。
+
+### P1 实测（20 例分层 pilot，真实 2B Planner）
+
+- 合法决策率 **46.1%**（35/76），17/20 病例发生回退，回退 **41/76** 次决策；
+- 解析错误 0，守卫错误 101；安全指标与 R1 完全相同（safe 7/20、forbidden 0、
+  abnormal 7/8）；p50 **19353 ms**，约为 R1 的 2.6 倍；
+- 结论：未达到“合法率≥70%、回退≤50%”的接受线，`planner=rule` 保持默认；
+  `planner=llm` 只作为实验开关。这是一次负结果，不是 LLM 规划成功。
+
+### 修复
+
+- `forbidden_hit` 修正禁语子串误伤：`高于正常范围` 不再命中 `正常`，
+  `未见异常强化/信号` 不再命中 `未见异常`，`没有明显出血` 等否定句不再误判；
+- `agent/report.py::_build_prompt` 只列 `max_hu` 最高的 3 个 ROI，
+  避免 2B 机械复述 9 行测量、挤掉鉴别诊断；
+- `agent/runtime.py::_finalize` 在 `safe_mode=True` 时写 `refused`，
+  修正 verify 级安全报告被记成 `completed` 的语义冲突；
+- 评测 harness 中 `ScriptedPlanner` 改为每个 case 新建，修复队列耗尽导致后续病例直接 finalize 的
+  bug；
+- 测试总数 **292 passed, 2 skipped**，`ruff check src tests scripts` 通过。
+
+### 已知限制
+
+- 40 例合成数据、单一 2B 模型，不是临床有效性结论；
+- `abnormal_preserved` 只查关键词，不校验侧别/数值/诊断正确性；
+- `overcall` 抓不住“鉴别诊断里塞错误病名”，normal 组真实风险被低估；
+- P0 的 R1/R2 状态计数是旧 runtime 记录（`safe_mode=15` 但 `completed=27, refused=13`），
+  新代码已统一为 safe→refused，P0 JSONL 未重跑；
+- LLM Planner 只测 20 例，结论是“这版 2B + 这版 prompt 不达标”，不是“所有 LLM Planner 都不行”。
+
 ## 0.5.0 — M2 纵向病例长程工作流
 
 把“单图、秒级、无状态”的 M1 扩成“同一患者两次检查、可恢复、可人工复核”的长程任务。

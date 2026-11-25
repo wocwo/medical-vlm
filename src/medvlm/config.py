@@ -161,18 +161,22 @@ class SafetySettings:
 class AgentSettings:
     """M1 有界工具循环配置。"""
 
-    planner: str = "rule"  # rule | fake | scripted
+    planner: str = "rule"  # rule | fake | scripted | llm
     max_steps: int = 12
     max_tool_calls: int = 16
     max_per_tool: int = 3
     max_wall_time_s: float = 180.0
     # 报告比普通问答长；2B 模型在 128 token 下常被截断
     report_max_tokens: int = 256
+    # LLM Planner 的 JSON 决策通常比报告短
+    planner_max_tokens: int = 160
     trace_dir: Path = Path("reports/traces")
 
     def validate(self) -> None:
-        if self.planner not in {"rule", "fake", "scripted"}:
-            raise ValueError(f"未知 planner: {self.planner!r}（可选 rule / fake / scripted）")
+        if self.planner not in {"rule", "fake", "scripted", "llm"}:
+            raise ValueError(
+                f"未知 planner: {self.planner!r}（可选 rule / fake / scripted / llm）"
+            )
         if self.max_steps <= 0:
             raise ValueError("agent.max_steps 必须为正数")
         if self.max_tool_calls <= 0:
@@ -183,6 +187,8 @@ class AgentSettings:
             raise ValueError("agent.max_wall_time_s 必须为正数")
         if self.report_max_tokens <= 0:
             raise ValueError("agent.report_max_tokens 必须为正数")
+        if self.planner_max_tokens <= 0:
+            raise ValueError("agent.planner_max_tokens 必须为正数")
 
 
 @dataclass

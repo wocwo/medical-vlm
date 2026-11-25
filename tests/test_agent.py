@@ -15,6 +15,7 @@ from PIL import Image
 from medvlm.agent import AgentRuntime, RulePlanner, ScriptedPlanner, parse_script
 from medvlm.agent.budget import Budget, BudgetExceeded
 from medvlm.agent.registry import ToolRegistry, ToolSpec
+from medvlm.agent.report import _build_prompt
 from medvlm.agent.state import AgentContext, AgentState
 from medvlm.agent.tools import (
     build_default_registry,
@@ -421,6 +422,25 @@ def test_runtime_recovers_from_tool_exception(
     assert result.steps[0].result["error"] == "tool_exception"
     assert "measure" in {fact.key for fact in result.facts}
     assert "建议" in result.report
+
+
+def test_build_prompt_lists_only_top_three_rois(settings: Settings, synthetic_image: Image.Image):
+    rois = [
+        {"roi": f"r{i}", "mean_hu": 30.0, "p95_hu": 40.0, "max_hu": 40.0 + i, "high_area_mm2": 0.0}
+        for i in range(9)
+    ]
+    measure = Fact(
+        key="measure",
+        kind="measurement",
+        summary="9 个 ROI",
+        data={"rois": rois, "max_hu": 48.0},
+    )
+    prompt = _build_prompt(make_ctx(settings, synthetic_image), {"measure": measure}, measure, None, None, "")
+
+    assert "共 9 个 ROI，这里只列最高的 3 个" in prompt
+    assert prompt.count("  - r") == 3
+    assert "r8" in prompt
+    assert "r0" not in prompt
 
 
 def test_runtime_random_scripts_always_terminate(settings: Settings, synthetic_image: Image.Image):
