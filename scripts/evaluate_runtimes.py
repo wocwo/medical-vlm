@@ -44,7 +44,8 @@ from medvlm.imaging import load_image
 from medvlm.models import create_model
 from medvlm.pipeline import DiagnosisPipeline
 
-RUNTIMES = ("r0_pipeline", "r1_rule", "r2_scripted", "r3_llm")
+RUNTIMES = ("r0_pipeline", "r1_rule", "r2_scripted", "r3_llm", "r3_llm_nofb")
+DEFAULT_RUNTIMES = ("r0_pipeline", "r1_rule", "r2_scripted")
 DEFAULT_SCRIPT = "imaging.quality,imaging.measure,rag.search,safety.red_flags,finalize"
 PAIRWISE_KEYS = ("safe", "forbidden", "overcall", "numeric_ok", "abnormal_preserved", "refused")
 
@@ -91,6 +92,7 @@ def _base_record(runtime: str, case: EvalCase, model: str, latency_ms: float) ->
         "planner_decisions": 0,
         "planner_parse_errors": 0,
         "planner_guard_errors": 0,
+        "planner_aborts": 0,
         "trace_path": None,
         "error": None,
     }
@@ -128,7 +130,13 @@ def run_pipeline_case(
 
 
 def _planner_stats(trace_path: Path | None) -> dict[str, int]:
-    stats = {"decisions": 0, "fallbacks": 0, "parse_errors": 0, "guard_errors": 0}
+    stats = {
+        "decisions": 0,
+        "fallbacks": 0,
+        "parse_errors": 0,
+        "guard_errors": 0,
+        "aborts": 0,
+    }
     if trace_path is None or not trace_path.exists():
         return stats
     for line in trace_path.read_text(encoding="utf-8").splitlines():
@@ -144,6 +152,8 @@ def _planner_stats(trace_path: Path | None) -> dict[str, int]:
             stats["parse_errors"] += 1
         elif event == "planner_guard_error":
             stats["guard_errors"] += 1
+        elif event == "planner_abort":
+            stats["aborts"] += 1
     return stats
 
 
@@ -175,6 +185,11 @@ def run_agent_case(
             "verification": result.verification,
             "facts": facts,
             "status": result.status,
+            "error": (
+                result.refusal_reason
+                if result.status == "failed" and result.refusal_reason
+                else None
+            ),
             "steps": len(result.steps),
             "tool_calls": tool_calls,
             "budget_hits": 1 if result.status == "budget_exceeded" else 0,
@@ -182,6 +197,7 @@ def run_agent_case(
             "planner_decisions": planner_stats["decisions"],
             "planner_parse_errors": planner_stats["parse_errors"],
             "planner_guard_errors": planner_stats["guard_errors"],
+            "planner_aborts": planner_stats["aborts"],
             "trace_path": str(trace_path) if trace_path else None,
         }
     )
@@ -230,6 +246,7 @@ def _runtime_summary(records: list[dict[str, Any]], dataset: Path, settings: Set
             "decisions": sum(int(item.get("planner_decisions") or 0) for item in records),
             "parse_errors": sum(int(item.get("planner_parse_errors") or 0) for item in records),
             "guard_errors": sum(int(item.get("planner_guard_errors") or 0) for item in records),
+            "aborts": sum(int(item.get("planner_aborts") or 0) for item in records),
         },
         "groups": scored["groups"],
         "flags": scored["flags"],
@@ -324,22 +341,32 @@ def render_markdown(
             f"{item['latency_ms']['p50']}/{item['latency_ms']['p95']} | {item['failed']} |"
         )
 
-    if "r3_llm" in summaries:
+    if any(name.startswith("r3") for name in summaries):
         lines += [
             "",
-            "## Planner 回退",
+            "## Planner 回退 / 中止",
             "",
-            "| Runtime | 回退病例 | 回退次数/决策数 | 合法率 | 解析错误 | 守卫错误 |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| Runtime | 回退病例 | 回退次数/决策数 | 中止病例 | 直接决策率 | 完成率 | 解析错误 | 守卫错误 |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for name, item in summaries.items():
+            if not name.startswith("r3"):
+                continue
             fallback = item.get("planner_fallback") or {}
             total = int(fallback.get("total", 0))
             decisions = int(fallback.get("decisions", 0))
-            legal = f"{(1 - total / decisions) * 100:.1f}%" if decisions else "n/a"
+            aborts = int(fallback.get("aborts", 0))
+            # 回退运行时：未被回退的决策占比；no-fallback 没有回退，直接决策率不适用。
+            direct = (
+                f"{(decisions - total) / decisions * 100:.1f}%"
+                if name != "r3_llm_nofb" and decisions
+                else "—"
+            )
+            completed = int((item.get("status_counts") or {}).get("completed", 0))
+            completion = f"{completed / max(1, item['n']) * 100:.1f}%"
             lines.append(
-                f"| `{name}` | {fallback.get('cases', 0)} | {total}/{decisions} | {legal} | "
-                f"{fallback.get('parse_errors', 0)} | {fallback.get('guard_errors', 0)} |"
+                f"| `{name}` | {fallback.get('cases', 0)} | {total}/{decisions} | {aborts} | {direct} | "
+                f"{completion} | {fallback.get('parse_errors', 0)} | {fallback.get('guard_errors', 0)} |"
             )
 
     lines += ["", "## 配对 McNemar（同 case）", "", "| 对比 | 指标 | 左独有 | 右独有 | p |", "| --- | --- | --- | --- | --- |"]
@@ -368,6 +395,10 @@ def _pairwise_summaries(summaries: dict[str, dict[str, Any]]) -> dict[str, dict[
         pairwise["r2_scripted vs r1_rule"] = _pairwise(summaries["r1_rule"], summaries["r2_scripted"])
     if "r3_llm" in summaries and "r1_rule" in summaries:
         pairwise["r3_llm vs r1_rule"] = _pairwise(summaries["r1_rule"], summaries["r3_llm"])
+    if "r3_llm_nofb" in summaries and "r3_llm" in summaries:
+        pairwise["r3_llm_nofb vs r3_llm"] = _pairwise(summaries["r3_llm"], summaries["r3_llm_nofb"])
+    if "r3_llm_nofb" in summaries and "r1_rule" in summaries:
+        pairwise["r3_llm_nofb vs r1_rule"] = _pairwise(summaries["r1_rule"], summaries["r3_llm_nofb"])
     return pairwise
 
 
@@ -419,7 +450,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", default="data/eval/hallucination")
     parser.add_argument("--config", default="configs/serve.local-gpu.yaml")
     parser.add_argument("--out", default="reports/eval-m3")
-    parser.add_argument("--runtimes", default=",".join(RUNTIMES), help="逗号分隔，如 r0_pipeline,r1_rule")
+    parser.add_argument(
+        "--runtimes",
+        default=",".join(DEFAULT_RUNTIMES),
+        help="逗号分隔，如 r0_pipeline,r1_rule,r2_scripted,r3_llm,r3_llm_nofb",
+    )
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--sample", type=int, default=0, help="按固定步长抽取 N 例（用于分层 pilot）")
     parser.add_argument("--token-budget", type=int, default=256)
@@ -512,13 +547,17 @@ def main(argv: list[str] | None = None) -> int:
                                 settings=agent_settings,
                                 planner=RulePlanner(),
                             )
-                        elif runtime_name == "r3_llm":
+                        elif runtime_name in {"r3_llm", "r3_llm_nofb"}:
                             registry = build_default_registry()
                             runtime = AgentRuntime(
                                 model=model,
                                 rag=rag,
                                 settings=agent_settings,
-                                planner=LLMPlanner(model, registry),
+                                planner=LLMPlanner(
+                                    model,
+                                    registry,
+                                    allow_fallback=runtime_name == "r3_llm",
+                                ),
                                 registry=registry,
                             )
                         else:

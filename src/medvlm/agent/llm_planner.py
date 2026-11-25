@@ -3,7 +3,8 @@
 约束是刻意的：
 * 模型只输出一个 JSON 决策，不输出自由文本；
 * 工具必须在注册表白名单里，参数必须是对象；
-* 解析失败只修复一次，再失败回退到 ``RulePlanner``，不能让 2B 模型把运行时卡死；
+* 解析失败只修复一次，再失败回退到 ``RulePlanner``；no-fallback 模式则直接失败，
+  用于测量模型真实自主完成率；
 * 每次原始输出、解析错误、回退都写 trace，方便复盘“为什么走了这一步”。
 """
 
@@ -15,6 +16,15 @@ from collections.abc import Mapping
 from typing import Any
 
 from medvlm.agent.planner import Planner, RulePlanner
+from medvlm.agent.policy import (
+    FINALIZE,
+    REFUSE,
+    allowed_actions,
+    describe_actions,
+    guard_decision,
+    memory_lines,
+    tool_count_line,
+)
 from medvlm.agent.registry import ToolRegistry
 from medvlm.agent.state import AgentState
 from medvlm.agent.tools import build_default_registry
@@ -24,25 +34,29 @@ from medvlm.models.base import VisionLanguageModel
 
 PLANNER_SYSTEM = """你是医学影像 Agent 的规划器。你只能输出一个 JSON 对象，不要输出解释、Markdown 或代码块。
 
-可用动作：
+输出格式：
 1. {"action":"tool","tool":"<工具名>","arguments":{...},"reason":"<一句话>"}
 2. {"action":"finalize","reason":"<为什么证据已经足够>"}
 3. {"action":"refuse","reason":"<为什么不能继续>"}
 
 规则：
-- 第一步必须先 imaging.quality；没有 quality 事实时不能 refuse，也不能 finalize。
-- 只有 quality.ok=false 才能直接 refuse；quality.ok=true 时必须先 imaging.measure，再完成 safety.red_flags，之后才能 finalize 或 refuse。rag.search 可选。
-- action 只能是 "tool" / "finalize" / "refuse"；工具名必须放在 tool 字段，不能省略，也不能直接写进 action。
-- 不要重复调用同一个工具超过 3 次；没有新信息时 finalize。
-- 只有已经拿到 measure 事实才能 finalize；没有测量事实时不要编造数值。
-- 工具名必须来自下面的目录；arguments 必须是对象。
+- 只能从【当前允许动作】里选一个；不在列表里的动作会被运行时拒绝。
+- 工具事实一旦产生就不会改变，不要重复调用同一个工具。
+- 只有列表里出现 finalize 才能 finalize；只有列表里出现 refuse 才能 refuse。
+- 如果上一步被拒绝，先读【工作记忆】里的错误，再换一个允许的动作。
+- 不要编造数值；报告里的数值只能来自已有事实。
+- arguments 必须是对象；工具名必须放在 tool 字段。
 
 正确示例：{"action":"tool","tool":"imaging.quality","arguments":{},"reason":"先检查图像质量"}
-错误示例：{"action":"tool","arguments":{"grid":3}}  （缺少 tool 字段，无法判断调用哪个工具）"""
+错误示例：{"action":"tool","arguments":{"grid":3}}  （缺少 tool 字段）"""
+
+
+class PlannerUnavailable(RuntimeError):
+    """no-fallback 模式下，模型没有给出可执行决策。"""
 
 
 class LLMPlanner:
-    """用视觉语言模型做一步决策；失败时回退到 RulePlanner。"""
+    """用视觉语言模型做一步决策；失败时按配置回退到 RulePlanner。"""
 
     def __init__(
         self,
@@ -51,6 +65,7 @@ class LLMPlanner:
         *,
         fallback: Planner | None = None,
         max_attempts: int = 2,
+        allow_fallback: bool = True,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts 至少为 1")
@@ -58,6 +73,7 @@ class LLMPlanner:
         self.registry = registry or build_default_registry()
         self.fallback = fallback or RulePlanner()
         self.max_attempts = max_attempts
+        self.allow_fallback = allow_fallback
         self.fallback_count = 0
         self._trace: TraceRecorder | None = None
 
@@ -96,20 +112,20 @@ class LLMPlanner:
                 if attempt + 1 < self.max_attempts:
                     prompt = self._repair_prompt(prompt, raw, last_error)
                 continue
-            if decision.action == "finalize" and "measure" not in state.facts:
-                last_error = "finalize 之前必须先获得 measure 事实"
-                self._event("planner_guard_error", attempt=attempt, error=last_error)
-                if attempt + 1 < self.max_attempts:
-                    prompt = self._repair_prompt(prompt, raw, last_error)
-                continue
-            guard = self._order_guard(state, decision) or self._refuse_guard(state, decision)
-            if guard:
-                last_error = guard
+            error = guard_decision(state, decision.action, decision.tool)
+            if error:
+                last_error = error
                 self._event("planner_guard_error", attempt=attempt, error=last_error)
                 if attempt + 1 < self.max_attempts:
                     prompt = self._repair_prompt(prompt, raw, last_error)
                 continue
             return decision
+
+        if not self.allow_fallback:
+            self._event("planner_abort", error=last_error or "unknown")
+            raise PlannerUnavailable(
+                f"LLM Planner 没有给出可执行决策：{last_error or '未知错误'}"
+            )
 
         self.fallback_count += 1
         self._event("planner_fallback", error=last_error or "unknown")
@@ -122,70 +138,67 @@ class LLMPlanner:
             phase=decision.phase,
         )
 
-    @staticmethod
-    def _order_guard(state: AgentState, decision: Decision) -> str:
-        """先质量、后测量；已有事实的工具不重复调用。"""
-
-        if decision.action != "tool" or not decision.tool:
-            return ""
-        if decision.tool == "imaging.measure" and "quality" not in state.facts:
-            return "imaging.measure 之前必须先获得 quality 事实"
-        fact_key = {
-            "imaging.quality": "quality",
-            "imaging.measure": "measure",
-            "rag.search": "rag",
-            "safety.red_flags": "red_flags",
-        }.get(decision.tool)
-        if fact_key and fact_key in state.facts:
-            return (
-                f"{decision.tool} 已执行并有 {fact_key} 事实，不要重复调用；"
-                "请选择下一项未完成的工具（rag.search / safety.red_flags）或 finalize"
-            )
-        return ""
-
-    @staticmethod
-    def _refuse_guard(state: AgentState, decision: Decision) -> str:
-        """拒答也必须以证据为前提：先看质量，质量合格后至少完成测量。"""
-
-        if decision.action != "refuse":
-            return ""
-        quality = state.facts.get("quality")
-        if quality is None:
-            return "refuse 之前必须先获得 quality 事实"
-        if quality.data.get("ok", True) and "measure" not in state.facts:
-            return "quality 合格时，refuse 之前必须先获得 measure 事实"
-        if quality.data.get("ok", True) and "red_flags" not in state.facts:
-            return "measure 完成后、refuse 之前必须先完成 safety.red_flags"
-        if quality.data.get("ok", True):
-            return "质量、测量与安全检查都已完成，证据已齐，不能 refuse；请 finalize"
-        return ""
-
     # ------------------------------------------------------------------ prompt
     def _build_prompt(self, state: AgentState) -> str:
+        allowed = allowed_actions(state)
+        tool_names = [name for name in allowed if name not in {FINALIZE, REFUSE}]
         tools = "\n".join(
-            f"- {item['name']}: {item['description']} 参数：{item['parameters']}"
-            for item in self.registry.describe()
-        )
-        facts = "\n".join(
-            f"- {fact.key}: {fact.summary}" for fact in state.facts.values()
-        ) or "- （还没有事实）"
+            f"- {name}: {self.registry.get(name).description} 参数："
+            f"{self.registry.get(name).parameters}"
+            for name in tool_names
+        ) or f"- 无（当前只能：{describe_actions(allowed)}）"
+        facts = self._facts_text(state)
+        memory = "\n".join(memory_lines(state))
         return "\n".join(
             [
                 PLANNER_SYSTEM,
                 "",
-                "【工具目录】",
+                "【当前允许动作】",
+                describe_actions(allowed),
+                "",
+                "【当前可用工具】",
                 tools,
                 "",
                 f"【用户问题】{state.ctx.question}",
                 f"【模态】{state.ctx.modality or '未指定'}",
                 f"【已有事实】\n{facts}",
+                "",
+                "【工作记忆：最近 3 步】",
+                memory,
+                f"【工具调用次数】{tool_count_line(state)}",
                 f"【预算】已用 {state.step} 步、{state.tool_calls} 次工具调用；"
                 f"上限 {state.ctx.settings.agent.max_steps} 步、"
                 f"{state.ctx.settings.agent.max_tool_calls} 次。",
                 "",
-                "输出下一个 JSON 决策：",
+                f"下一步只能从这些动作中选一个：{describe_actions(allowed)}。",
+                "只输出一个 JSON 对象，不要代码块，不要解释：",
             ]
         )
+
+    @staticmethod
+    def _facts_text(state: AgentState) -> str:
+        if not state.facts:
+            return "- （还没有事实）"
+        lines: list[str] = []
+        for fact in state.facts.values():
+            lines.append(f"- {fact.key}: {fact.summary}")
+            if fact.key == "measure":
+                rois = fact.data.get("rois") or []
+                if isinstance(rois, list) and rois:
+                    top = sorted(
+                        (item for item in rois if isinstance(item, dict)),
+                        key=lambda item: float(item.get("max_hu") or 0.0),
+                        reverse=True,
+                    )[:3]
+                    details = "；".join(
+                        f"{item.get('roi')} max={item.get('max_hu')}HU "
+                        f"area={item.get('high_area_mm2')}mm²"
+                        for item in top
+                    )
+                    lines.append(
+                        f"  - 共 {len(rois)} 个 ROI，这里只列最高 3 个：{details}"
+                    )
+        return "\n".join(lines)
 
     def _repair_prompt(self, prompt: str, raw: str, error: str) -> str:
         return "\n".join(
@@ -195,7 +208,8 @@ class LLMPlanner:
                 "【上一次输出】",
                 raw[:1000],
                 f"【错误】{error}",
-                "请只输出一个合法 JSON 对象，不要代码块，不要解释。",
+                "你上一次选的动作不在【当前允许动作】里。",
+                "请只从【当前允许动作】中选一个，输出合法 JSON，不要代码块，不要解释。",
             ]
         )
 

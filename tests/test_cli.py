@@ -142,6 +142,25 @@ def test_agent_run_writes_outputs(tmp_path: Path, capsys):
     assert events[-1] == "end"
 
 
+def test_no_fallback_requires_llm_planner():
+    code = main(
+        [
+            "agent",
+            "run",
+            "--mock",
+            "--no-rag",
+            "--image",
+            str(SAMPLE_IMAGE),
+            "--prompt",
+            "这张 CT 有没有出血？",
+            "--planner",
+            "fake",
+            "--no-fallback",
+        ]
+    )
+    assert code == 2
+
+
 def test_unknown_command_exits():
     with pytest.raises(SystemExit):
         main(["nope"])

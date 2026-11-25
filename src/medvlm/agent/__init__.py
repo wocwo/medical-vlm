@@ -4,8 +4,9 @@
 """
 
 from medvlm.agent.budget import Budget, BudgetExceeded
-from medvlm.agent.llm_planner import LLMPlanner, parse_decision
+from medvlm.agent.llm_planner import LLMPlanner, PlannerUnavailable, parse_decision
 from medvlm.agent.planner import Planner, RulePlanner, ScriptedPlanner, parse_script
+from medvlm.agent.policy import allowed_actions, guard_decision
 from medvlm.agent.registry import ToolRegistry, ToolSpec
 from medvlm.agent.runtime import AgentRuntime
 from medvlm.agent.state import AgentContext, AgentState
@@ -24,13 +25,16 @@ __all__ = [
     "LLMPlanner",
     "Phase",
     "Planner",
+    "PlannerUnavailable",
     "RulePlanner",
     "ScriptedPlanner",
     "StepRecord",
     "ToolRegistry",
     "ToolResult",
     "ToolSpec",
+    "allowed_actions",
     "build_default_registry",
+    "guard_decision",
     "parse_decision",
     "parse_script",
 ]

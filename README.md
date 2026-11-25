@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-292%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-299%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 292 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 299 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -135,7 +135,7 @@ python -m medvlm serve --config configs/serve.yaml
 | `src/medvlm/rag/` | 知识库加载、可插拔 embedding、可增量向量库、混合检索、提示词构建 |
 | `src/medvlm/models/` | `mock` 与 `qwen2_5_vl` 两个后端，统一 `generate` 协议 |
 | `src/medvlm/pipeline.py` | 业务主流程（与 HTTP / UI / CLI 解耦） |
-| `src/medvlm/agent/` | 有界工具循环 Agent：规则/脚本/LLM Planner、工具注册表、预算、trace |
+| `src/medvlm/agent/` | 有界工具循环 Agent：规则/脚本/LLM Planner、动作掩码、工具注册表、预算、trace |
 | `src/medvlm/workflow/` | 纵向病例长程工作流：LangGraph 图、SQLite checkpoint、人工复核、断点恢复 |
 | `src/medvlm/safety.py` | 免责声明、危险信号、输出后处理 |
 | `src/medvlm/evaluate/runtime_benchmark.py` | 运行时配对评测：安全/保留/CI/McNemar |
@@ -221,7 +221,8 @@ python scripts/demo_workflow_crash.py --phase resume
 - `r0_pipeline`：原来的固定流水线；
 - `r1_rule`：`AgentRuntime` + `RulePlanner`；
 - `r2_scripted`：`AgentRuntime` + oracle 脚本；
-- `r3_llm`：`AgentRuntime` + 真实 2B `LLMPlanner`（严格 JSON、顺序守卫、回退）。
+- `r3_llm`：`AgentRuntime` + 真实 2B `LLMPlanner`（严格 JSON、动作掩码、回退）；
+- `r3_llm_nofb`：同上，但关闭 RulePlanner 回退，失败直接记 `failed`，用于测自主完成率。
 
 40 例合成机制集（异常/正常/伪影/对抗各 10 例）的结果：
 
@@ -236,9 +237,20 @@ R1 比 R0 多保留 3 例异常，配对 McNemar `p=0.25`，方向有利但**不
 说明“固定脚本顺序”本身不足以稳定提升；R1 相对 R0 的变化同时包含
 工具事实组织（只列前 3 个 ROI）与生成路径差异，不能把收益全部归因于“循环”。
 
-真实 2B Planner（20 例 pilot）没有达到接受线：合法决策率 **46.1%**，
-17/20 病例、41/76 次决策触发 RulePlanner 回退，p50 延迟 **19.3 s**（约为 R1 的 2.6 倍），
-安全指标与 R1 相同。因此默认仍是 `planner=rule`，`planner=llm` 只作为实验开关。
+真实 2B Planner（20 例 pilot）第一版合法决策率只有 46.1%，17/20 病例、
+41/76 次决策触发回退，p50 延迟 19.3 s。加入“只暴露当前允许动作”的掩码后，
+直接决策率升到 **64.0%**、守卫错误 101→55、p50 降到 **16.3 s**，
+但仍低于 70% 的接受线：
+
+| Planner | 直接决策率 | 回退/决策 | 完成率 | p50/p95 (ms) |
+| --- | --- | --- | --- | --- |
+| `r3_llm` | 64.0% | 27/75 | 13/20 | 16338 / 19819 |
+| `r3_llm_nofb` | — | 0/36 | **1/20 = 5.0%** | 5628 / 6664 |
+
+关掉回退后，20 例里只有 1 例完整自主完成，13 例 `planner_abort`、6 例被质量检查
+拒答；失败覆盖 4 个异常、5 个正常、4 个对抗病例。no-fallback 的 `safe_mode=95%`
+是失败报告也套安全模板的假象，不能当安全收益。
+因此默认仍是 `planner=rule`，`planner=llm` 只作为实验开关。
 这是一次明确的**负结果**，不是“LLM 规划成功”的演示。
 
 ```bash
@@ -256,11 +268,18 @@ python scripts/evaluate_runtimes.py \
   --config configs/serve.local-gpu.yaml \
   --out reports/eval-m3-p1-20 \
   --runtimes r3_llm --sample 20 --token-budget 256
+
+# 同一 20 例：动作掩码 + 关闭回退（约 8-10 分钟）
+python scripts/evaluate_runtimes.py \
+  --dataset data/eval/hallucination \
+  --config configs/serve.local-gpu.yaml \
+  --out reports/eval-m3-p1-mask \
+  --runtimes r3_llm,r3_llm_nofb --sample 20 --token-budget 256
 ```
 
 完整方法、分组表、配对检验、指标误伤修正与限制见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)；
-测试 `tests/test_runtime_benchmark.py`（8 条）与 `tests/test_llm_planner.py`（19 条）。
+测试 `tests/test_runtime_benchmark.py`（8 条）与 `tests/test_llm_planner.py`（25 条）。
 
 ## API
 
@@ -379,7 +398,8 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
 人工复核 + 断点恢复，见 [docs/agent/M2-IMPLEMENTATION.md](docs/agent/M2-IMPLEMENTATION.md)。
 **M3 已完成：运行时配对评测 + 真实 LLM Planner 负结果。** R0/R1/R2 同数据同模型对比，
-R3 在 2B 上合法率 46.1%、回退 41/76，保留 RulePlanner 默认；方法与数字见
+R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%；关闭回退后 20 例只完成
+1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
 [docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，首个架构决策见
@@ -387,8 +407,8 @@ R3 在 2B 上合法率 46.1%、回退 41/76，保留 RulePlanner 默认；方法
 
 后续技术路线：
 
-1. **更强模型的 Planner 复验**：换 7B/原生 tool calling，用同一 20 例重跑 R3；
-   先过 70% 合法率，再谈安全收益；
+1. **更强模型的 Planner 复验**：换 7B/原生 tool calling，用同一 20 例同时跑
+   `r3_llm` 与 `r3_llm_nofb`；先过 85% 直接决策率、60% 无回退完成率，再谈安全收益；
 2. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，替换掉所有
    「感觉上不错」的描述。
 3. **序列级影像**：DICOM series → 多帧/多期相输入；M2 已支持“本次 + 既往两次检查”的

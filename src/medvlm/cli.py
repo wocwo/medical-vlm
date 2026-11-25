@@ -125,6 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--planner", choices=["rule", "fake", "scripted", "llm"], help="Planner 类型，默认按配置"
     )
     agent_run.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help="LLM Planner 失败时直接判失败，不调用 RulePlanner（仅 --planner llm 有效）",
+    )
+    agent_run.add_argument(
         "--script",
         help="脚本：逗号分隔工具名，或 JSON 列表，或脚本文件路径",
     )
@@ -371,11 +376,17 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
     registry = build_default_registry()
 
     planner_name = settings.agent.planner
+    if getattr(args, "no_fallback", False) and planner_name != "llm":
+        raise ValueError("--no-fallback 只能和 --planner llm 一起使用")
     if planner_name in {"fake", "scripted"}:
         raw_script = args.script or "imaging.quality,imaging.measure,safety.red_flags,finalize"
         planner = ScriptedPlanner(parse_script(raw_script))
     elif planner_name == "llm":
-        planner = LLMPlanner(model, registry)
+        planner = LLMPlanner(
+            model,
+            registry,
+            allow_fallback=not getattr(args, "no_fallback", False),
+        )
     else:
         planner = RulePlanner()
 

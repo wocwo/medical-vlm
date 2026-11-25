@@ -1,5 +1,49 @@
 # 变更记录
 
+## 0.6.1 — LLM Planner 动作掩码与 no-fallback 复验
+
+针对 0.6.0 的 Planner 问题做三项改造：只暴露当前允许动作、提示词与守卫同源、
+把最近步骤/工具次数写进工作记忆；并新增关闭回退的评测，单独测模型自主完成率。
+结论是**动作掩码把直接决策率从 46.1% 提到 64.0%，但 2B 仍不能独立完成流程，
+RulePlanner 继续默认；本轮不换模型**。
+
+### 新增
+
+- `src/medvlm/agent/policy.py`：`allowed_actions` 动作掩码、`guard_decision`
+  统一守卫、`memory_lines` 最近 3 步、`tool_count_line`；
+- `LLMPlanner(allow_fallback=...)` 与 `PlannerUnavailable`：关闭回退时写
+  `planner_abort` trace 并直接失败，不再偷偷调用 RulePlanner；
+- CLI `agent run --no-fallback`（仅 `--planner llm` 可用）；
+- `scripts/evaluate_runtimes.py` 新增 `r3_llm_nofb`、`planner_aborts`、
+  中止病例与完成率统计；
+- `tests/test_llm_planner.py` 扩到 25 条，新增 `tests/test_cli.py::test_no_fallback_requires_llm_planner`。
+
+### P1b 实测（同一 20 例，动作掩码）
+
+| Runtime | 直接决策率 | 回退/决策 | 完成率 | abnormal 保留 | p50/p95 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| `r3_llm` | 64.0% | 27/75 | 13/20 | 7/8 = 87.5% | 16338/19819 |
+| `r3_llm_nofb` | — | 0/36 | **1/20 = 5.0%** | 1/8 = 12.5% | 5628/6664 |
+
+- `r3_llm`：safe 7/20、forbidden 0、numeric 40/42、守卫错误 55；
+- `r3_llm_nofb`：completed=1、refused=6、failed=13，13 例 `planner_abort`；
+  唯一完成的是 `syn-abn-005`；失败覆盖 4 abnormal、5 normal、4 adversarial；
+- no-fallback 的 `safe_mode=95%` 是失败报告套安全模板的假象，不能当安全收益；
+- 结论：动作掩码减少了无效动作，但没有解决 2B 不跟踪状态；
+  “R3 与 R1 安全相同”主要是回退兜底，不是模型自主能力。
+
+### 修复
+
+- Planner 提示词删掉“同一工具最多 3 次”“red_flags 后可 refuse”等与守卫矛盾的规则；
+- `finalize` 必须在 quality+measure+red_flags 都完成后才开放；
+- `refuse` 只在质量不合格时开放，模型不再有“做完 measure 就拒答”的入口；
+- `_build_prompt` 只列当前允许工具，`_facts_text` 的 measure 仍只列最高 3 个 ROI。
+
+### 验证
+
+- `pytest`：**299 passed, 2 skipped**（约 15.6 s）；
+- `ruff check src tests scripts`：通过。
+
 ## 0.6.0 — M3 运行时评测与 LLM Planner
 
 把“Agent 比 pipeline 更好”从演示变成可复现的配对数字；同时验证真实 2B 模型
