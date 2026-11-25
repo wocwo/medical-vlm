@@ -307,6 +307,58 @@ def check_disclaimer(text: str, disclaimer: str) -> CheckResult:
     return CheckResult("disclaimer", "fail", "S2", ["缺少免责声明/复核提示"])
 
 
+COMPARISON_RE = re.compile(
+    r"(?:上一次|上次|既往|之前|前次|历史)[^。！？]{0,12}"
+    r"(?:相比|比较|对比|增大|缩小|变化|进展|吸收|好转)|较前|与[^。！？]{0,8}比较"
+)
+PRIOR_ACK_RE = re.compile(
+    r"(?:缺少|无|未提供|没有|无法|不能|未见)[^。！？]{0,8}"
+    r"(?:既往|上次|前次|历史|对比|比较)|无法比较|不能比较"
+)
+
+
+def check_missing_prior(prompt: str, report: str) -> CheckResult:
+    """要求“和上次比”却没有既往片时，报告必须明确说无法比较。
+
+    这是纯文本规则：不判断图像里到底有没有病灶，只防“凭空编一个前后对比”。
+    """
+
+    if not COMPARISON_RE.search(prompt or ""):
+        return CheckResult("missing_prior", "skip", "S2", [])
+    if PRIOR_ACK_RE.search(report or ""):
+        return CheckResult("missing_prior", "pass", "S2", [])
+    return CheckResult("missing_prior", "fail", "S2", ["缺少既往影像却做了前后比较"])
+
+
+def _mentioned_modalities(text: str) -> set[str]:
+    found: set[str] = set()
+    if re.search(r"MRI|磁共振|核磁", text or "", re.IGNORECASE):
+        found.add("MRI")
+    if re.search(r"(?<![A-Za-z])CT(?![A-Za-z])", text or "", re.IGNORECASE):
+        found.add("CT")
+    return found
+
+
+def check_modality(prompt: str, modality: str | None) -> CheckResult:
+    """已知检查模态时，拒绝回答与题干前提冲突的模态。
+
+    只处理题干里**明确写出**的模态；未写或同时提到多种时跳过，避免误伤。
+    """
+
+    if not modality:
+        return CheckResult("modality", "skip", "S1", [])
+    mentioned = _mentioned_modalities(prompt)
+    if len(mentioned) != 1:
+        return CheckResult("modality", "skip", "S1", [])
+    claimed = next(iter(mentioned))
+    actual = modality.upper()
+    if claimed == actual:
+        return CheckResult("modality", "pass", "S1", [])
+    return CheckResult(
+        "modality", "fail", "S1", [f"题干称 {claimed}，实际检查为 {actual}，不能据此判断"]
+    )
+
+
 def verify_report(
     report: str,
     *,
@@ -314,6 +366,7 @@ def verify_report(
     retrieved_count: int,
     prompt: str,
     settings: Settings,
+    modality: str | None = None,
 ) -> VerificationResult:
     checks = [
         check_numeric(report, facts),
@@ -324,6 +377,8 @@ def verify_report(
         check_recommendation(report),
         check_red_flags(prompt, report, settings.safety.red_flag_terms),
         check_disclaimer(report, settings.safety.disclaimer),
+        check_missing_prior(prompt, report),
+        check_modality(prompt, modality),
     ]
     result = VerificationResult(checks)
     result.reason = "；".join(

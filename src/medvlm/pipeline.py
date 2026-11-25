@@ -101,6 +101,7 @@ class DiagnosisPipeline:
         temperature: float | None = None,
         top_p: float | None = None,
         query_hint: str | None = None,
+        modality: str | None = None,
     ) -> DiagnosisResult:
         started = time.perf_counter()
         question = (prompt or DEFAULT_PROMPT).strip() or DEFAULT_PROMPT
@@ -190,6 +191,7 @@ class DiagnosisPipeline:
                 retrieved_count=len(used_hits),
                 prompt=question,
                 settings=self.settings,
+                modality=modality,
             )
             if not verification.passed and self.settings.safety.repair_enabled:
                 outcome = repair_report(diagnosis, facts=facts, settings=self.settings)
@@ -200,6 +202,7 @@ class DiagnosisPipeline:
                         retrieved_count=len(used_hits),
                         prompt=question,
                         settings=self.settings,
+                        modality=modality,
                     )
                     if candidate.passed:
                         diagnosis = outcome.text

@@ -63,6 +63,7 @@ class DiagnosisJSONRequest(BaseModel):
     max_new_tokens: int | None = Field(default=None, ge=1, le=2048)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     top_p: float | None = Field(default=None, ge=0.01, le=1.0)
+    modality: str | None = Field(default=None, description="已知检查模态，如 CT/MRI；用于题干一致性校验")
 
     @field_validator("image_base64")
     @classmethod

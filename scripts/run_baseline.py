@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     started = time.time()
     for index, case in enumerate(cases, start=1):
         image = load_image(root / case.image, max_pixels=settings.model.max_image_pixels)
-        result = pipeline.diagnose(image, case.prompt, use_rag=True)
+        result = pipeline.diagnose(image, case.prompt, use_rag=True, modality=case.modality)
         reports.append(
             {
                 "case_id": case.id,

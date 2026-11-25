@@ -206,6 +206,7 @@ def create_app(
             max_new_tokens=request.max_new_tokens,
             temperature=request.temperature,
             top_p=request.top_p,
+            modality=request.modality,
         )
 
     if multipart_available():
@@ -218,6 +219,7 @@ def create_app(
             max_new_tokens: Annotated[int | None, Form()] = None,
             temperature: Annotated[float | None, Form()] = None,
             top_p: Annotated[float | None, Form()] = None,
+            modality: Annotated[str | None, Form(description="已知检查模态，如 CT/MRI")] = None,
             current: DiagnosisPipeline = ready,
             _: Any = authorized,
         ) -> DiagnosisResponse:
@@ -231,6 +233,7 @@ def create_app(
                 max_new_tokens=max_new_tokens,
                 temperature=temperature,
                 top_p=top_p,
+                modality=modality,
             )
 
         @app.post("/diagnose/dicom", response_model=DiagnosisResponse)
@@ -343,6 +346,7 @@ async def _run_diagnosis(
     temperature: float | None = None,
     top_p: float | None = None,
     query_hint: str | None = None,
+    modality: str | None = None,
 ) -> DiagnosisResponse:
     if max_new_tokens is not None and not 1 <= max_new_tokens <= MAX_NEW_TOKENS_LIMIT:
         raise HTTPException(
@@ -359,6 +363,7 @@ async def _run_diagnosis(
             temperature=temperature,
             top_p=top_p,
             query_hint=query_hint,
+            modality=modality,
         )
     except BusyError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc

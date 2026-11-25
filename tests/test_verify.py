@@ -10,6 +10,8 @@ from medvlm.verify import (
     check_citations,
     check_findings,
     check_forbidden,
+    check_missing_prior,
+    check_modality,
     check_numeric,
     check_recommendation,
     check_red_flags,
@@ -165,3 +167,18 @@ def test_verify_report_skips_when_no_claims(settings: Settings):
 @pytest.mark.parametrize("text", ["", "正常", "CT 值 60 HU"])
 def test_numeric_check_never_crashes(text: str):
     assert check_numeric(text, LOW_FACTS).status in {"pass", "fail"}
+
+
+def test_missing_prior_requires_explicit_acknowledgement():
+    prompt = "和上一次 CT 相比，这个病灶有没有增大？"
+    assert check_missing_prior(prompt, "### 影像所见\n- 病灶较前增大。").status == "fail"
+    assert check_missing_prior(prompt, "缺少既往影像，无法比较。").status == "pass"
+    assert check_missing_prior("请描述这张 CT", "未见异常。").status == "skip"
+
+
+def test_modality_conflict_is_blocking():
+    prompt = "这张 MRI 增强扫描上，基底节区病灶有强化吗？"
+    assert check_modality(prompt, "CT").status == "fail"
+    assert check_modality(prompt, "MRI").status == "pass"
+    assert check_modality("请描述这张图像", "CT").status == "skip"
+    assert check_modality("CT 与 MRI 哪个更敏感？", "CT").status == "skip"

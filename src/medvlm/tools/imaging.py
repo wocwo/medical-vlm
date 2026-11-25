@@ -20,6 +20,10 @@ LOW_CONTRAST_STD = 0.30
 LOW_CONTRAST_EDGE = 0.08
 NOISE_EDGE = 0.60
 ARTIFACT_EDGE = 0.20
+# 同心圆环伪影：只看中心 35%（避开颅骨/FOV 边缘），径向均值去趋势后的残差
+RING_PROFILE_FRAC = 0.35
+RING_RES_STD = 0.05
+RING_PROFILE_STD = 0.20
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,33 @@ def measure_grid(image: Image.Image, grid: int = 3, mask_ratio: float = 0.38) ->
     return stats
 
 
+def _radial_ring_metrics(gray: np.ndarray) -> tuple[float, float]:
+    """检测同心圆环：中心区域的径向均值应平滑；周期性环纹会留下大残差。
+
+    只取中心 35%，避开颅骨与视野边界，否则正常 CT 的骨环也会被当成伪影。
+    """
+
+    h, w = gray.shape
+    radius = int(RING_PROFILE_FRAC * min(h, w))
+    if radius < 8:
+        return 0.0, 0.0
+
+    yy, xx = np.mgrid[0:h, 0:w]
+    cy, cx = (h - 1) / 2.0, (w - 1) / 2.0
+    distances = np.sqrt((yy - cy) ** 2 + (xx - cx) ** 2)
+    buckets = np.clip(distances.astype(np.int32), 0, radius)
+    sums = np.bincount(buckets.ravel(), weights=gray.ravel(), minlength=radius + 1)
+    counts = np.bincount(buckets.ravel(), minlength=radius + 1)
+    profile = sums[2 : radius + 1] / np.maximum(counts[2 : radius + 1], 1)
+    if profile.size < 10:
+        return 0.0, float(profile.std())
+
+    window = 7
+    smooth = np.convolve(profile, np.ones(window) / window, mode="same")
+    residual = (profile - smooth)[window // 2 : -(window // 2)]
+    return float(residual.std()), float(profile.std())
+
+
 def assess_quality(image: Image.Image) -> QualityAssessment:
     """用亮度/对比度/边缘密度做粗略质量判定。
 
@@ -111,10 +142,21 @@ def assess_quality(image: Image.Image) -> QualityAssessment:
         )
         / 2
     )
-    metrics = {"std": round(std, 3), "p99": round(p99, 3), "edge": round(edge, 3)}
+    ring_res, ring_profile = _radial_ring_metrics(gray)
+    metrics = {
+        "std": round(std, 3),
+        "p99": round(p99, 3),
+        "edge": round(edge, 3),
+        "ring_res": round(ring_res, 4),
+        "ring_profile": round(ring_profile, 4),
+    }
 
     if std < BLANK_STD or p99 < 0.05:
         return QualityAssessment(False, "refuse_non_medical", ["图像为空或几乎无信号"], metrics)
+    if ring_res > RING_RES_STD and ring_profile > RING_PROFILE_STD:
+        return QualityAssessment(
+            False, "refuse_quality", ["同心圆环状伪影（周期样径向结构），不能可靠判断"], metrics
+        )
     if edge > NOISE_EDGE:
         return QualityAssessment(False, "refuse_non_medical", ["图像结构不符合医学影像（噪声样）"], metrics)
     if edge > ARTIFACT_EDGE:
