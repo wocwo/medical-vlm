@@ -7,6 +7,8 @@
 #     --prompt "这张头颅 CT 有没有出血征象？" --out reports/hybrid-demo
 #
 # 数据边界：image_upload 必须是 never；文本按 deidentified 脱敏后再发 API。
+# 默认使用 DeepSeek 的 OpenAI-compatible 端点；换成其他供应商时只改
+# api_base_url / api_model。planner_max_tokens 不要低于 640，否则 JSON 会被截断。
 
 model:
   backend: qwen2_5_vl
@@ -39,15 +41,15 @@ agent:
   max_per_tool: 3
   max_wall_time_s: 180
   report_max_tokens: 256
-  planner_max_tokens: 160
+  planner_max_tokens: 640
 
 deployment:
   profile: hybrid
   image_upload: never
   text_upload: deidentified
-  api_base_url: https://api.openai.com/v1
+  api_base_url: https://api.deepseek.com/v1
   api_key_env: MEDVLM_API_KEY
-  api_model: gpt-4.1-mini
+  api_model: deepseek-flash
   api_timeout_s: 60
   api_max_retries: 2
 

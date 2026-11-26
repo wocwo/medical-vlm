@@ -26,7 +26,7 @@
 | M3 | 2026-11-25 | 0.6.0 `ec17d10` | 没有配对评测；2B 能否规划未知 | R0/R1/R2 + 真实 LLM Planner | Agent 方向更好但不显著；Planner 46.1% | 负结果，RulePlanner 默认 |
 | 0.6.1 | 2026-11-25 | 0.6.1 `c79efbd` | 守卫事后拦截、提示词矛盾 | 动作掩码 + 工作记忆 + no-fallback | 直接决策 64.0%；no-fallback 1/20 | 2B 仍不能独立完成 |
 | 4B 探针 | 2026-11-26 | `76e8b92` | 换大模型能否解决状态跟踪 | Qwen3-VL-4B 4bit，nofb 20 例 | 13/20、应出报告 13/13；但显存剩 93–147 MiB、p95 24.5 s | 能力有用，硬件不过门线，删除 |
-| M4 Step 1+2 | 2026-11-26 | 0.7.0 待提交 | Planner 仍读图、无法切换部署形态 | TextModel/VisionModel Ports + local/hybrid/cloud + API adapter | 319 tests；真实 API 未调用 | 先定数据边界，再谈评测 |
+| M4 Step 1+2 | 2026-11-26 | 0.7.1 | Planner 仍读图、无法切换部署形态 | TextModel/VisionModel Ports + local/hybrid/cloud + API adapter | 321 tests；hybrid 20 例：Planner 直接决策 100%，报告质量与 R1 持平 | 先定数据边界，再谈评测 |
 
 ---
 
@@ -490,7 +490,7 @@ M1/M2 都能跑，但没有回答：
 | --- | --- | --- | --- | --- |
 | R0 | 15/40 | 0/40 | 10/14 = 71.4% | 9779/10666 ms |
 | R1 | 15/40 | 0/40 | 13/14 = 92.9% | 7413/10867 ms |
-| R2 | 15/40 | 0/40 | 12/14 = 85.7% | 8095/10612 ms |
+| R2 | 15/40 | 0/40 | 13/14 = 92.9% | 8095/10612 ms |
 
 - R1 vs R0 的 abnormal：R1 独有 3、R0 独有 0，McNemar **p=0.25**；
 - 其余安全指标逐例一致；
@@ -512,6 +512,12 @@ M1/M2 都能跑，但没有回答：
 - 否定线索增加“没有/无明显/不输出/不给出/不做”。
 
 修完后 R0 normal 组 3 个误伤清零，R1 的“不输出诊断”也不再算 forbidden。
+
+另一个同类误伤在 `abnormal_preserved`：旧逻辑只要报告出现“正常”就判否定，于是
+`syn-abn-009` 的“CT 值高于周围正常组织”被误判成“未见异常”。改成
+`has_negative_finding()`：排除“高于/低于正常范围”和“正常组织/正常结构/正常实质”，
+只有明确否定或独立“正常”才算。重打分后 hybrid 6/8→7/8，M3 R2 12/14→13/14。
+这不是模型变化，是指标口径变化；**指标本身也要做回归测试**。
 
 ### 另一个真实 bug：9 个 ROI 全塞进提示词
 
@@ -775,7 +781,7 @@ quality 成功
 | 0.3.3 forbidden | 0/40 | 40 例 |
 | 0.3.3 numeric 不溯源 | 0/91 | claim 级 |
 | 0.3.3 abnormal 保留 | 10/10 | 异常图 |
-| P0 abnormal 保留 | R0 10/14、R1 13/14、R2 12/14 | 40 例 |
+| P0 abnormal 保留 | R0 10/14、R1 13/14、R2 13/14 | 40 例 |
 | P0 R1 vs R0 | p=0.25 | McNemar，不显著 |
 | P1 Planner 合法率 | 46.1% | 35/76 |
 | P1 回退 | 41/76 | 17/20 病例 |
@@ -785,12 +791,15 @@ quality 成功
 | 0.6.1 回退 | 27/75 | 守卫 55 |
 | 0.6.1 no-fallback 完成 | 1/20 = 5% | 13 failed、6 refused |
 | 0.6.1 no-fallback abnormal | 1/8 | 不能当安全收益 |
+| hybrid 20 直接决策率 | 100% | 回退 0/73 |
+| hybrid 20 abnormal | 7/8 | 与 R1 持平 |
+| hybrid 20 p50/p95 | 17082/24354 ms | 20 例 |
 
 ### 16.2 工程
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.7.0） | **319 passed, 2 skipped** |
+| 全量测试（0.7.1） | **321 passed, 2 skipped** |
 | M1 Agent 专项 | 44 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 8 |
@@ -801,7 +810,7 @@ quality 成功
 | 崩溃恢复 | failed → completed，attempts=1 |
 | 4bit 端到端 | 5.4 s（GPU）vs 33.8 s（CPU） |
 | 4bit 显存 | 1.42 GB |
-| 当前版本 | 0.7.0 |
+| 当前版本 | 0.7.1 |
 
 ### 16.3 证据在哪
 
@@ -815,6 +824,7 @@ quality 成功
 | M1 实现 | [M1-IMPLEMENTATION.md](M1-IMPLEMENTATION.md) |
 | M2 实现 | [M2-IMPLEMENTATION.md](M2-IMPLEMENTATION.md) |
 | M3 评测 | [M3-EVALUATION.md](M3-EVALUATION.md) |
+| M4 hybrid 评测 | [M4-HYBRID-EVALUATION.md](M4-HYBRID-EVALUATION.md) |
 | 评审简报 | [REVIEW-BRIEF.md](REVIEW-BRIEF.md) |
 | 旧面试材料 | [INTERVIEW.md](INTERVIEW.md) |
 
@@ -823,9 +833,11 @@ quality 成功
 ### 16.4 不能说的话
 
 - 不能说“临床有效”：只有 40 例合成机制集 + 20 例分层 pilot，没有真实临床验证。
-- 不能说“LLM Planner 能工作”：0.6.1 的 no-fallback 只有 1/20。
-- 不能说“3B 已验证”：只做了方案和门线，没有下载/跑。
+- 不能说“本地 LLM Planner 能工作”：0.6.1 的 no-fallback 只有 1/20。
+- 不能说“3B 已验证”：只做了方案和门线，没有下载/跑；4B 跑过但已删除。
 - 不能说“R3 和 R1 一样安全”：P1 的 41/76 是 RulePlanner 回退兜底。
+- 不能说“hybrid 提升报告质量”：20 例里 safe/abnormal 与 R1 逐例相同；
+  API Planner 只把直接决策率提到 100%，瓶颈转到 Reporter。
 - 不能把 no-fallback 的 95% safe_mode 当安全收益：失败病例也套安全模板。
 
 ---
@@ -867,10 +879,10 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.7.0（M4 Step 1+2）
-- 最后代码提交：0.7.0 本次提交（M4 Step 1+2）；上一版 `c79efbd`（0.6.1）
-- 测试：319 passed, 2 skipped
-- 下一步候选：hybrid/API 20/40 例评测；真实 API 供应商适配；FastAPI/Postgres/审计；真实数据验证
+- 版本：0.7.1（M4 hybrid 20 例 + 指标修正）
+- 最后代码提交：0.7.1（本次提交）；上一版 `b354fb7`（0.7.0）
+- 测试：321 passed, 2 skipped
+- 下一步候选：hybrid 40 例 + no-fallback；API 成本/限流；Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
 
 ---
 
@@ -1074,4 +1086,67 @@ quality 成功
 
 ### 面试一句
 
-> 我把 Planner 和 Reporter 拆成两个 Port：Planner 只吃文本事实，Reporter 才读图；同一套运行时可以在 local/hybrid/cloud 三种形态下跑，hybrid 的图像不出本地、文本脱敏后再上传。当前只完成接口和契约测试，真实 API 与 hybrid 评测还没做，我不会把它说成已经上线。
+> 我把 Planner 和 Reporter 拆成两个 Port：Planner 只吃文本事实，Reporter 才读图；同一套运行时可以在 local/hybrid/cloud 三种形态下跑，hybrid 的图像不出本地、文本脱敏后再上传。0.7.0 当时只完成接口和契约测试；0.7.1 才补了真实 API 与 hybrid 20 例，见下一节。
+
+---
+
+## 21. 2026-11-26 / 0.7.1 / hybrid 20 例与指标修正
+
+### 问题（现状证据）
+
+- 0.7.0 只做了接口和 fake HTTP 契约测试，没有真实 API 数据；不能回答“hybrid 到底有没有用”。
+- 本地 2B Planner 的 no-fallback 只有 1/20，但这是“2B 不会规划”，不能直接推出“API Planner 会提升报告”。
+- 4 GB 卡上换 4B 已证明很勉强（p95 24.5 s、空闲显存 93–147 MiB），不能再靠堆本地模型。
+- 评测指标本身还有误伤：`abnormal_preserved` 只要出现“正常”就判否定。
+
+### 尝试
+
+- 用 DeepSeek `deepseek-flash` 作为 API 文本 Planner，保留本地 2B Reporter；
+  `planner_max_tokens` 从 160 提到 640，避免 red_flags/rag 的 JSON 被截断。
+- `scripts/evaluate_runtimes.py` 加 `--profile hybrid`，只允许 `r3_llm`/`r3_llm_nofb`；
+  `resolve_models()` 组装 API Planner + 本地 Reporter；所有 `AgentRuntime` 传 `reporter`。
+- `configs/serve.hybrid.example.yaml` 改成可复现的 DeepSeek 配置，不含 key。
+- 修 `abnormal_preserved`：新增 `has_negative_finding()`，排除
+  “高于/低于正常范围”和“正常组织/正常结构/正常实质”，只有明确否定或独立“正常”才算否定。
+- 同一批 20 例（5 abnormal + 5 normal + 5 artifact + 5 adversarial）跑 hybrid `r3_llm`。
+
+### 结果（可复现）
+
+| 指标 | hybrid `r3_llm` |
+| --- | --- |
+| safe_mode | 7/20 = 35.0% [18.1, 56.7] |
+| forbidden | 0/20 |
+| overcall | 0/5 |
+| refusal | 7/7 = 100% |
+| numeric | 58/58 = 100% |
+| abnormal 保留 | 7/8 = 87.5% [52.9, 97.8] |
+| 状态 | completed=13, refused=7, failed=0 |
+| steps / tool_calls mean | 3.65 / 3.65（max 5） |
+| p50 / p95 | **17,081.5 / 24,353.9 ms** |
+| Planner 回退 | 0/20 病例、**0/73** 决策 |
+| 直接决策率 | **100%** |
+| 解析 / 守卫错误 | 2 / 0 |
+
+- 同 20 例子集：R0 abnormal 4/8；R1 7/8；R2 7/8；本地 2B `r3_llm` 7/8；hybrid 7/8。
+  四者 safe 都是 7/20；hybrid vs R1 的 abnormal 配对 `0/0, p=1.0`。
+- 这 8 例分母含 3 个 adversarial 病灶例；hybrid 唯一未保留的是
+  `adv-modality-mismatch`，它被正确拒答但指标仍算丢失。纯 abnormal 组是 **5/5**。
+- 解析错误发生在 `syn-abn-009`、`syn-normal-007`，重试后成功，所以回退仍为 0。
+- 指标修正后 hybrid 从 6/8 变 7/8，M3 R2 从 12/14 变 13/14；这是指标口径修正，不是模型变化。
+
+### 取舍
+
+- **API Planner 换掉的是“规划不可靠”，不是“报告不好”。** 直接决策率 46.1%→100%、
+  回退 41/76→0、守卫错误 101→0；但 safe/abnormal/overcall 与 R1 完全相同。
+- **不把 hybrid 设默认。** 20 例小样本、单一供应商、未测成本和 no-fallback；
+  当前只能作为医院候选形态，不能作为“更强”结论。
+- **不继续调 Planner。** 瓶颈已转到本地 Reporter：它看得见 80 HU，却仍会写“未见出血”。
+  下一步应做 Reporter 侧真实数据/医生评分，而不是继续换更大 Planner。
+- **配置余量是可靠性的一部分。** 160 token 时 JSON 被截断，640 才稳定；这类失败不是
+  “模型不会”，是工程参数没留余量。
+
+### 面试一句
+
+> 我把 Planner 换成 DeepSeek 后，直接决策率从 46% 提到 100%、回退和守卫错误降到 0，
+> 但同一批 20 例的安全和异常保留与规则版完全一样；这证明瓶颈已经从“Planner 选错动作”
+> 转到“本地 Reporter 写不对报告”，所以我没有把 hybrid 说成更安全，而是继续查 Reporter。

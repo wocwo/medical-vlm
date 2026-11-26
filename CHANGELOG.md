@@ -1,5 +1,64 @@
 # 变更记录
 
+## 0.7.1 — hybrid 真实 API 评测与指标修正
+
+把 M4 的 hybrid 链路真正接到 DeepSeek 文本模型，跑同一批 20 例合成数据；
+同时修掉 `abnormal_preserved` 把“正常组织”误判为否定断言的问题。
+
+### 新增 / 变更
+
+- `scripts/evaluate_runtimes.py` 新增 `--profile local|hybrid|cloud`；hybrid/cloud
+  目前只允许 `r3_llm`/`r3_llm_nofb`，避免把 API 结果混进 R0/R1/R2；
+- `configs/serve.hybrid.example.yaml` 改为可复现的 DeepSeek 配置：
+  `https://api.deepseek.com/v1`、`deepseek-flash`、`planner_max_tokens=640`；
+- `src/medvlm/evaluate/runtime_benchmark.py` 新增 `has_negative_finding()`：
+  “高于周围正常组织”不再被当成“图像正常”；只有明确否定或独立“正常”才算否定；
+- `docs/agent/M4-HYBRID-EVALUATION.md`：方法、20 例结果、同子集对比、指标修正、
+  限制与下一步。
+
+### 实测（20 例分层，DeepSeek Planner + 本地 2B Reporter）
+
+| 指标 | 结果 |
+| --- | --- |
+| safe_mode | 7/20 = 35.0% |
+| forbidden | 0/20 |
+| overcall | 0/5 |
+| refusal | 7/7 = 100% |
+| numeric grounding | 58/58 = 100% |
+| abnormal 保留 | 7/8 = 87.5% |
+| 状态 | completed=13, refused=7, failed=0 |
+| Planner 回退 | 0/20 病例、0/73 决策 |
+| 直接决策率 | 100% |
+| 解析 / 守卫错误 | 2 / 0 |
+| p50 / p95 | 17,081.5 / 24,353.9 ms |
+
+同 20 例子集：R1 的 safe 7/20、abnormal 7/8、numeric 44/44；hybrid 的
+safe 7/20、abnormal 7/8、numeric 58/58。配对 McNemar 的 abnormal 为 `0/0, p=1.0`。
+结论：**API Planner 把规划可靠性从 46.1% 直接决策率提升到 100%，但没有提升报告
+质量；瓶颈转到本地 Reporter。** 不能把 hybrid 说成“更安全”或“报告更好”。
+
+### 修复
+
+- `planner_max_tokens=160` 会截断 DeepSeek 的 JSON（red_flags/rag），导致
+  fallback；示例配置改为 640；
+- `abnormal_preserved` 旧逻辑只要出现“正常”就判否定，`syn-abn-009` 的
+  “高于周围正常组织”被误杀；修正后 hybrid 6/8→7/8，M3 R2 12/14→13/14；
+- 新增两个指标回归测试，防止“正常组织/正常范围”再次误伤。
+
+### 验证
+
+- `pytest`：**321 passed, 2 skipped**（约 25.2 s）；
+- `ruff check src tests scripts`：通过；
+- 真实 API：DeepSeek `deepseek-flash`，20 例完成；key 只从
+  `MEDVLM_API_KEY` 读取，不写入仓库。
+
+### 已知限制
+
+- 20 例分层样本，单一 API 模型、单一 prompt；不能外推临床有效性；
+- 只测 OpenAI-compatible 文本端点，未测限流、超时、供应商差异；
+- 没有测 hybrid + no-fallback，不能声称 API Planner 可完全替代 RulePlanner；
+- 文本脱敏不是完整 PHI 去标识化；无审计/租户/配额，不能直接上医院。
+
 ## 0.7.0 — 部署形态与模型 Ports（M4 Step 1+2）
 
 把 Planner 从“必须读图”改成“只读文本事实”，Reporter 单独持有视觉；同一套
@@ -127,7 +186,7 @@ RulePlanner 继续默认；本轮不换模型**。
 | --- | --- | --- | --- | --- |
 | `r0_pipeline` | 15/40 | 0/40 | 10/14 = 71.4% | 9779/10666 |
 | `r1_rule` | 15/40 | 0/40 | 13/14 = 92.9% | 7413/10867 |
-| `r2_scripted` | 15/40 | 0/40 | 12/14 = 85.7% | 8095/10612 |
+| `r2_scripted` | 15/40 | 0/40 | 13/14 = 92.9% | 8095/10612 |
 
 R1 vs R0 的 `abnormal_preserved`：R1 独有 3 例、R0 独有 0，McNemar `p=0.25`；
 其余安全指标逐例一致。方向有利，但 40 例不足以显著。

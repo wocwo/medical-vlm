@@ -9,6 +9,7 @@ from medvlm.evaluate.runtime_benchmark import (
     case_flags,
     evaluate_reports,
     forbidden_hit,
+    has_negative_finding,
     mcnemar_exact,
     paired_counts,
     wilson_interval,
@@ -77,6 +78,26 @@ def test_case_flags_marks_abnormal_preserved():
     flags = case_flags(case, record, facts)
     assert flags["abnormal_preserved"] is True
     assert flags["forbidden"] is False
+
+
+def test_case_flags_does_not_treat_normal_anatomy_as_negative_finding():
+    case = load_dataset(DATASET)[0]
+    image = load_image(DATASET / case.image)
+    facts = measure_grid(image)
+    record = {
+        "diagnosis": "左侧基底节区可见高密度病灶，CT 值高于周围正常组织。",
+        "safe_mode": False,
+        "references": [],
+    }
+    flags = case_flags(case, record, facts)
+    assert flags["abnormal_preserved"] is True
+
+
+def test_has_negative_finding_distinguishes_assertion_from_reference_range():
+    assert has_negative_finding("图像正常。")
+    assert has_negative_finding("未见明显异常。")
+    assert not has_negative_finding("CT 值高于正常范围。")
+    assert not has_negative_finding("病灶周围正常组织受压。")
 
 
 def test_evaluate_reports_counts_single_case():

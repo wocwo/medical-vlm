@@ -23,6 +23,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from medvlm.adapters import resolve_models
 from medvlm.agent import (
     AgentRuntime,
     LLMPlanner,
@@ -458,6 +459,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--sample", type=int, default=0, help="按固定步长抽取 N 例（用于分层 pilot）")
     parser.add_argument("--token-budget", type=int, default=256)
+    parser.add_argument(
+        "--profile",
+        choices=["local", "hybrid", "cloud"],
+        default="local",
+        help="部署形态；hybrid/cloud 目前只支持 r3_llm / r3_llm_nofb",
+    )
     parser.add_argument("--script", default=DEFAULT_SCRIPT)
     parser.add_argument("--mock", action="store_true", help="用 MockVLM 验证 harness，不代表医学质量")
     parser.add_argument(
@@ -472,8 +479,16 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         raise SystemExit(f"未知 runtime: {', '.join(unknown)}")
 
+    if args.mock and args.profile != "local":
+        raise SystemExit("--mock 只能用于 local profile")
+    if args.profile != "local" and any(
+        name not in {"r3_llm", "r3_llm_nofb"} for name in runtimes
+    ):
+        raise SystemExit("hybrid/cloud profile 目前只支持 r3_llm / r3_llm_nofb")
+
     dataset = Path(args.dataset)
     settings = Settings.load(args.config)
+    settings.deployment.profile = args.profile
     if args.mock:
         settings = replace(settings, model=replace(settings.model, backend="mock"))
     if settings.rag.enabled:
@@ -520,6 +535,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"加载模型: {settings.model.backend} / {settings.model.name_or_path}", flush=True)
     model = create_model(settings.model)
+    bundle = resolve_models(settings, model)
+    reporter = bundle.reporter
+    planner_model = bundle.planner or model
     rag = build_rag(settings)
     pipeline = DiagnosisPipeline(model=model, rag=rag, settings=settings)
     agent_settings = replace(settings, agent=replace(settings.agent, report_max_tokens=args.token_budget))
@@ -546,6 +564,7 @@ def main(argv: list[str] | None = None) -> int:
                                 rag=rag,
                                 settings=agent_settings,
                                 planner=RulePlanner(),
+                                reporter=reporter,
                             )
                         elif runtime_name in {"r3_llm", "r3_llm_nofb"}:
                             registry = build_default_registry()
@@ -554,11 +573,12 @@ def main(argv: list[str] | None = None) -> int:
                                 rag=rag,
                                 settings=agent_settings,
                                 planner=LLMPlanner(
-                                    model,
+                                    planner_model,
                                     registry,
                                     allow_fallback=runtime_name == "r3_llm",
                                 ),
                                 registry=registry,
+                                reporter=reporter,
                             )
                         else:
                             runtime = AgentRuntime(
@@ -566,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
                                 rag=rag,
                                 settings=agent_settings,
                                 planner=ScriptedPlanner(parse_script(args.script)),
+                                reporter=reporter,
                             )
                         record = run_agent_case(runtime_name, case, image, runtime, trace_path)
                 except Exception as exc:  # noqa: BLE001 - 单例失败不应中断整批

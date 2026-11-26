@@ -2,10 +2,10 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-319%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-321%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
-基于 Qwen2.5-VL 的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
+基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
 
 > ⚠️ **本项目是研究原型，不是医疗器械。** 不得用于临床诊断、治疗决策或患者分诊。
 > 详细边界见 [docs/safety.md](docs/safety.md)。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 319 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 321 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -233,11 +233,11 @@ python scripts/demo_workflow_crash.py --phase resume
 | --- | --- | --- | --- |
 | `r0_pipeline` | 37.5% | 71.4% (10/14) | 9779 / 10666 |
 | `r1_rule` | 37.5% | **92.9% (13/14)** | **7413** / 10867 |
-| `r2_scripted` | 37.5% | 85.7% (12/14) | 8095 / 10612 |
+| `r2_scripted` | 37.5% | **92.9% (13/14)** | 8095 / 10612 |
 
 R1 比 R0 多保留 3 例异常，配对 McNemar `p=0.25`，方向有利但**不显著**；
-`forbidden`/`overcall`/`refusal` 没有退化。R2 没有比 R1 更好，
-说明“固定脚本顺序”本身不足以稳定提升；R1 相对 R0 的变化同时包含
+`forbidden`/`overcall`/`refusal` 没有退化。R2 与 R1 持平（都是 13/14），
+没有超过 R1，说明“固定脚本顺序”本身不足以稳定提升；R1 相对 R0 的变化同时包含
 工具事实组织（只列前 3 个 ROI）与生成路径差异，不能把收益全部归因于“循环”。
 
 真实 2B Planner（20 例 pilot）第一版合法决策率只有 46.1%，17/20 病例、
@@ -284,7 +284,7 @@ python scripts/evaluate_runtimes.py \
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)；
 测试 `tests/test_runtime_benchmark.py`（8 条）与 `tests/test_llm_planner.py`（25 条）。
 
-## 部署形态（M4 Step 1+2）
+## 部署形态（M4 Step 1+2，0.7.1 已跑 hybrid）
 
 4 GB 卡上 2B 的 no-fallback 只有 1/20；4B 能到 13/20，但运行中只剩 93–147 MiB
 显存、p95 24.5 s，已按门线删除。结论不是“继续堆本地模型”，而是把
@@ -324,9 +324,14 @@ python -m medvlm agent run \
   --out reports/hybrid-demo
 ```
 
-当前只完成 **Step 1+2（接口、路由、边界校验）**：真实 API 尚未调用，hybrid/cloud 的
-20/40 例评测、FastAPI/Postgres/审计、真实数据验证都还没做。测试 `tests/test_deployment.py`
-用 fake HTTP 验证了请求体、鉴权、重试与脱敏，不代表已经完成供应商适配。
+**hybrid 20 例 pilot（DeepSeek Planner + 本地 2B Reporter）**：safe 7/20、forbidden 0、
+abnormal 7/8、numeric 58/58；Planner 直接决策率 **100%**、回退 **0/73**、守卫错误 0，
+p50/p95 17.1/24.4 s。同子集 R1 的 safe/abnormal 与 hybrid 逐例一致，说明
+**API Planner 解决的是规划可靠性，不是报告质量**；瓶颈转到本地 Reporter。
+完整方法、指标修正与限制见 [M4-HYBRID-EVALUATION.md](docs/agent/M4-HYBRID-EVALUATION.md)。
+
+尚未做：hybrid 40 例、hybrid + no-fallback、API 成本/限流、FastAPI/Postgres/审计、
+真实数据验证。`tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
 ## API
 
@@ -426,8 +431,10 @@ bash scripts/merge_lora.sh   # 可选：合并 LoRA
 - **RAG 会把资料里的量化数值（CT 值、分级）搬到当前影像上**，实测已复现（见 model-card）；
   输出校验尚未实现，所有结果必须人工复核。
 - CPU 推理约 1 token/s，只适合冒烟与小样本评估；4 GB 显存不足以跑 bf16 2B 模型。
-- hybrid/cloud 的 API 适配器目前只有 fake HTTP 契约测试，未验证真实供应商的工具调用、
-  图片编码、限流与超时；文本脱敏只覆盖身份证/手机号/邮箱/姓名，不是完整 PHI 去标识化。
+- hybrid 的 OpenAI-compatible 文本适配器已对 DeepSeek 跑过 20 例，但未验证视觉调用、
+  工具调用、限流与超时；文本脱敏只覆盖身份证/手机号/邮箱/姓名，不是完整 PHI 去标识化。
+- hybrid 20 例里 Planner 直接决策率 100%、回退 0，但报告质量与 R1 持平；
+  不能据此说 hybrid 提升了诊断/报告质量。
 - 无多租户、审计留痕、细粒度权限，不能直接作为生产医疗系统部署。
 
 完整清单见 [docs/safety.md](docs/safety.md) 与 [docs/model-card.md](docs/model-card.md)。
@@ -443,8 +450,10 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 ## 路线图
 
 **M4 Step 1+2 已完成：部署形态与模型 Ports。** Planner 只读文本事实、Reporter 持有
-视觉；`local/hybrid/cloud` 三种 profile 与 OpenAI-compatible adapter 已接入，见
-[CHANGELOG.md](CHANGELOG.md) 0.7.0。真实 API 调用与 hybrid 评测尚未做。
+视觉；`local/hybrid/cloud` 三种 profile 与 OpenAI-compatible adapter 已接入。
+**hybrid 20 例 pilot 已完成（0.7.1）**：DeepSeek Planner 直接决策率 100%、回退 0，
+但 safe/abnormal 与 R1 持平，说明瓶颈转到本地 Reporter；方法与限制见
+[M4-HYBRID-EVALUATION.md](docs/agent/M4-HYBRID-EVALUATION.md)。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -454,16 +463,16 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.7.0 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.7.1 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 
 后续技术路线：
 
-1. **hybrid API 评测**：本地 2B Reporter + API 文本 Planner，跑同一 20/40 例；先验证
-   图像不出本地、文本脱敏、延迟/成本、安全不劣于 R1，再谈上线；
-2. **更强 Planner 复验**：在 API 文本模型上测直接决策率与 no-fallback 完成率；本地 4B
-   已验证能规划但 4 GB 卡只剩 93 MB、p95 24.5 s，不设为默认；
+1. **hybrid 40 例与 no-fallback**：20 例已跑，Planner 直接决策率 100%，但报告质量与
+   R1 持平；下一步补 40 例、hybrid + no-fallback、API 成本/限流，再谈默认；
+2. **更强的 Reporter**：瓶颈已从 Planner 转到本地 2B 的“看得见、写得对”；
+   在真实数据上做医生评分/claim 级校验，比继续换 Planner 更直接；
 3. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，
    替换掉所有「感觉上不错」的描述；
 4. **序列级影像**：DICOM series → 多帧/多期相输入；M2 已支持“本次 + 既往两次检查”的
