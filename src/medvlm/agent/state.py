@@ -14,6 +14,7 @@ from PIL import Image
 from medvlm.agent.types import Decision, Fact, Phase, StepRecord, ToolResult
 from medvlm.config import Settings
 from medvlm.models.base import VisionLanguageModel
+from medvlm.ports.models import VisionModel
 from medvlm.rag.engine import RagEngine
 
 
@@ -27,6 +28,8 @@ class AgentContext:
     model: VisionLanguageModel
     rag: RagEngine | None = None
     modality: str | None = None
+    # Reporter 负责读图写报告；hybrid/cloud 下它可能与 planner 不同源。
+    reporter: VisionModel | None = None
     # Runtime 会把它指向 AgentState.facts（同一个 dict 的引用），
     # 这样 finalize 工具不需要额外参数就能读到已收集的事实。
     facts: dict[str, Fact] = field(default_factory=dict)

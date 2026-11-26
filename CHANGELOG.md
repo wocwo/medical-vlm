@@ -1,5 +1,61 @@
 # 变更记录
 
+## 0.7.0 — 部署形态与模型 Ports（M4 Step 1+2）
+
+把 Planner 从“必须读图”改成“只读文本事实”，Reporter 单独持有视觉；同一套
+`AgentRuntime` / tools / verifier / review / resume 可以在 local、hybrid、cloud 三种
+部署形态下运行。结论：**接口与边界先跑通，真实 API 调用和 hybrid 评测还没做**。
+
+### 新增
+
+- `src/medvlm/ports/models.py`：`TextModel.complete` 与 `VisionModel.generate` 两个
+  Protocol；Planner 只依赖文本接口，Reporter 才依赖视觉接口；
+- `src/medvlm/adapters/openai_compat.py`：OpenAI-compatible `/chat/completions`
+  文本/视觉客户端，标准库 `urllib` 实现，4xx 不重试、5xx/网络错误按
+  `api_max_retries` 重试；不引入 SDK；
+- `src/medvlm/adapters/router.py`：`resolve_models()` 按 profile 组装
+  `ModelBundle(planner, reporter)`；local 不构造任何 API 客户端；
+- `src/medvlm/privacy.py`：`deidentify_text()` 去除身份证、手机号、邮箱、姓名；
+  hybrid 的文本上传默认走该函数；
+- `DeploymentSettings`：`profile`、`image_upload`、`text_upload`、`api_base_url`、
+  `api_key_env`、`api_model`、`api_timeout_s`、`api_max_retries`，含跨字段校验；
+- `agent run --profile local|hybrid|cloud`；`doctor` 增加部署检查（hybrid/cloud 缺
+  API key 直接 FAIL；cloud 跳过本地 torch/权重检查）；
+- `configs/serve.hybrid.example.yaml`：本地 2B Reporter + API 文本 Planner 的示例，
+  不含真实 key；
+- `tests/test_deployment.py` 及 doctor/CLI 测试，覆盖 profile 校验、脱敏、路由、
+  4xx/5xx 重试、纯文本 Planner、Reporter 注入与示例配置加载。
+
+### 行为
+
+| profile | Planner | Reporter | 图像 | 文本 |
+| --- | --- | --- | --- | --- |
+| `local` | 本地规则/本地 VLM | 本地 VLM | 不出本机 | 不出本机 |
+| `hybrid` | API 文本模型 | 本地 VLM | **不出本机** | 脱敏后上传（可配置） |
+| `cloud` | API 文本模型 | API 视觉模型 | 显式允许才上传 | 允许 |
+
+- `LLMPlanner` 优先调用 `TextModel.complete`；只有本地旧模型没有 `complete` 时才回退
+  到 `generate(image, prompt)`，该回退仅用于 local 兼容；
+- `mock` 后端只允许 local；hybrid/cloud 使用 mock 会在 CLI 直接报错，避免“假 API”
+  被误认为真实部署；
+- `Settings()` 默认仍是 local，旧配置不需要改。
+
+### 验证
+
+- `pytest`：**319 passed, 2 skipped**（约 26.1 s）；
+- `ruff check src tests scripts`：通过；
+- 真实 API **未调用**：只用 fake `_post_json` 验证请求体、鉴权、重试与脱敏；
+- hybrid/cloud 的 20/40 例评测、FastAPI/Postgres/audit 尚未做。
+
+### 已知限制
+
+- hybrid 的“文本脱敏”只覆盖身份证/手机号/邮箱/姓名，不是完整 PHI 去标识化；
+- API 适配器只测了 OpenAI-compatible 协议，未验证供应商差异（工具调用、图片编码、
+  超时/限流）；
+- cloud 的视觉上传需要机构授权；当前没有审计、租户、配额和密钥管理；
+- 这版解决的是“Planner 不读图、模型可替换”，不解决 2B 的状态跟踪能力；默认仍
+  `planner=rule`。
+
 ## 0.6.1 — LLM Planner 动作掩码与 no-fallback 复验
 
 针对 0.6.0 的 Planner 问题做三项改造：只暴露当前允许动作、提示词与守卫同源、

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from dataclasses import dataclass
@@ -41,6 +42,7 @@ class Check:
 def collect(settings: Settings) -> list[Check]:
     return [
         check_python(),
+        check_deployment(settings),
         check_torch(settings),
         check_model_files(settings),
         check_index(settings),
@@ -54,7 +56,32 @@ def check_python() -> Check:
     return Check("python", ok, version, "需要 Python >= 3.10")
 
 
+def check_deployment(settings: Settings) -> Check:
+    deployment = settings.deployment
+    labels = {
+        "local": "全部本地，不上传图像或文本",
+        "hybrid": "本地影像 Reporter + API 文本 Planner",
+        "cloud": "API Planner + API Vision Reporter",
+    }
+    label = labels.get(deployment.profile, deployment.profile)
+    api_key = os.environ.get(deployment.api_key_env, "").strip()
+    if deployment.profile != "local" and not api_key:
+        return Check(
+            "deployment",
+            False,
+            f"{deployment.profile}：{label}；未设置 {deployment.api_key_env}",
+            f"设置环境变量 {deployment.api_key_env}，或改用 local profile",
+        )
+    detail = f"{deployment.profile}：{label}"
+    if deployment.profile != "local":
+        detail += f"；{deployment.api_base_url} / {deployment.api_model}"
+    return Check("deployment", True, detail)
+
+
 def check_torch(settings: Settings) -> Check:
+    if settings.deployment.profile == "cloud":
+        return Check("cuda", True, "cloud profile 使用 API Reporter，不需要本地 GPU")
+
     try:
         from medvlm._bootstrap import import_torch
 
@@ -86,6 +113,8 @@ def check_torch(settings: Settings) -> Check:
 
 
 def check_model_files(settings: Settings) -> Check:
+    if settings.deployment.profile == "cloud":
+        return Check("model", True, "cloud profile 使用 API Reporter，不检查本地权重")
     path = Path(settings.model.name_or_path)
     if not path.exists():
         return Check(

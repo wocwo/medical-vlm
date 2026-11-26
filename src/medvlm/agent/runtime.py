@@ -24,6 +24,7 @@ from medvlm.agent.trace import TraceRecorder
 from medvlm.agent.types import AgentResult, Decision, Phase, ToolResult
 from medvlm.config import Settings
 from medvlm.models.base import VisionLanguageModel
+from medvlm.ports.models import VisionModel
 from medvlm.rag.engine import RagEngine
 from medvlm.safety import append_disclaimer
 
@@ -38,12 +39,14 @@ class AgentRuntime:
         planner: Planner | None = None,
         registry: ToolRegistry | None = None,
         budget: Budget | None = None,
+        reporter: VisionModel | None = None,
     ) -> None:
         self.model = model
         self.rag = rag
         self.settings = settings
         self.planner = planner or RulePlanner()
         self.registry = registry or build_default_registry()
+        self.reporter = reporter or model
         self.budget = budget or Budget(
             max_steps=settings.agent.max_steps,
             max_tool_calls=settings.agent.max_tool_calls,
@@ -69,6 +72,7 @@ class AgentRuntime:
             model=self.model,
             rag=self.rag,
             modality=modality,
+            reporter=self.reporter,
         )
         state = AgentState(ctx)
         ctx.facts = state.facts
@@ -81,6 +85,8 @@ class AgentRuntime:
             question=ctx.question,
             modality=modality,
             model=getattr(self.model, "name", "unknown"),
+            reporter=getattr(self.reporter, "name", "unknown"),
+            profile=getattr(self.settings.deployment, "profile", "local"),
             planner=type(self.planner).__name__,
             tools=self.registry.names(),
         )

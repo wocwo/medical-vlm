@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from medvlm.config import DeploymentSettings
 from medvlm.doctor import (
     Check,
+    check_deployment,
     check_disk,
     check_index,
     check_model_files,
@@ -75,3 +77,35 @@ def test_index_check_missing_without_auto_build(settings):
 
 def test_disk_check(settings):
     assert check_disk(settings).ok is True
+
+
+def test_deployment_local_is_ready(settings):
+    check = check_deployment(settings)
+    assert check.ok is True
+    assert "local" in check.detail
+
+
+def test_deployment_hybrid_requires_api_key(settings, monkeypatch):
+    settings.deployment = DeploymentSettings(
+        profile="hybrid",
+        text_upload="deidentified",
+        api_model="test-model",
+    )
+    monkeypatch.delenv(settings.deployment.api_key_env, raising=False)
+    check = check_deployment(settings)
+    assert check.ok is False
+    assert settings.deployment.api_key_env in check.detail
+
+    monkeypatch.setenv(settings.deployment.api_key_env, "secret")
+    assert check_deployment(settings).ok is True
+
+
+def test_cloud_profile_skips_local_weights(tmp_path: Path, settings):
+    settings.deployment = DeploymentSettings(
+        profile="cloud",
+        image_upload="allowed",
+        text_upload="allowed",
+        api_model="test-model",
+    )
+    settings.model.name_or_path = str(tmp_path / "missing")
+    assert check_model_files(settings).ok is True

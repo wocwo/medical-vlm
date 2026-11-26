@@ -25,7 +25,8 @@
 | M2 | 2026-11-25 | 0.5.0 `19506fb` | 单图、秒级、无状态 | 纵向病例 + LangGraph + SQLite + resume/review | 20/20、264 tests | 长程任务需要持久化 |
 | M3 | 2026-11-25 | 0.6.0 `ec17d10` | 没有配对评测；2B 能否规划未知 | R0/R1/R2 + 真实 LLM Planner | Agent 方向更好但不显著；Planner 46.1% | 负结果，RulePlanner 默认 |
 | 0.6.1 | 2026-11-25 | 0.6.1 `c79efbd` | 守卫事后拦截、提示词矛盾 | 动作掩码 + 工作记忆 + no-fallback | 直接决策 64.0%；no-fallback 1/20 | 2B 仍不能独立完成 |
-| 下一步 | 待定 | 未实施 | 3B 是否值得 | 方案：Qwen2.5-VL-3B 4bit | 未下载、未跑 | 先过门线再换 |
+| 4B 探针 | 2026-11-26 | `76e8b92` | 换大模型能否解决状态跟踪 | Qwen3-VL-4B 4bit，nofb 20 例 | 13/20、应出报告 13/13；但显存剩 93–147 MiB、p95 24.5 s | 能力有用，硬件不过门线，删除 |
+| M4 Step 1+2 | 2026-11-26 | 0.7.0 待提交 | Planner 仍读图、无法切换部署形态 | TextModel/VisionModel Ports + local/hybrid/cloud + API adapter | 319 tests；真实 API 未调用 | 先定数据边界，再谈评测 |
 
 ---
 
@@ -789,17 +790,18 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.6.1） | **299 passed, 2 skipped** |
+| 全量测试（0.7.0） | **319 passed, 2 skipped** |
 | M1 Agent 专项 | 44 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 8 |
 | LLM Planner/动作掩码 | 25 |
+| M4 部署/适配器 | 16 |
 | 20 例 M2 批量 | 20/20 completed、attempts=1 |
 | 幂等重跑 | skipped=20 |
 | 崩溃恢复 | failed → completed，attempts=1 |
 | 4bit 端到端 | 5.4 s（GPU）vs 33.8 s（CPU） |
 | 4bit 显存 | 1.42 GB |
-| 当前版本 | 0.6.1 |
+| 当前版本 | 0.7.0 |
 
 ### 16.3 证据在哪
 
@@ -865,10 +867,10 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.6.1
-- 最后代码提交：`c79efbd feat(agent): constrain planner actions and add no-fallback eval (0.6.1)`
-- 测试：299 passed, 2 skipped
-- 下一步候选：文本 Planner 分离；代码管状态；更强模型需先解决 4GB 显存/延迟门线（4B 探针见 §19）
+- 版本：0.7.0（M4 Step 1+2）
+- 最后代码提交：0.7.0 本次提交（M4 Step 1+2）；上一版 `c79efbd`（0.6.1）
+- 测试：319 passed, 2 skipped
+- 下一步候选：hybrid/API 20/40 例评测；真实 API 供应商适配；FastAPI/Postgres/审计；真实数据验证
 
 ---
 
@@ -1021,3 +1023,55 @@ quality 成功
 ### 面试一句（最终版）
 
 > 4B 把 no-fallback 从 2B 的 1/20 提到 13/20、应出报告病例 13/13，证明瓶颈是模型状态跟踪；但 p95 24.5s、显存只剩 93MB，按门线我删了权重，转文本 Planner/代码管状态，而不是继续堆模型。
+
+---
+
+## 20. 2026-11-26 / 0.7.0 / 部署形态与模型 Ports（M4 Step 1+2）
+
+### 问题（现状证据）
+
+- 本地路线已经撞墙：2B 的 no-fallback 只有 **1/20=5%**；4B 能到 **13/20**，但 4 GB 卡运行中只剩 **93–147 MiB**，p95 **24.5 s**，按门线删了权重。
+- 原实现的 Planner 仍把 image 传给模型，Reporter 又直接依赖 `ctx.model`；换模型/换部署方式要改业务代码，无法回答“图像能不能不出院”。
+- 医院交付不能只给“全本地”一种形态：有的机构允许 API、有的只允许本地；需要把**数据边界**做成配置和硬校验，而不是文档承诺。
+- 合成数据没有 PHI，不能再用“隐私”当不用 API 的理由；真正要证明的是：哪些数据出边界、出了什么、能不能关掉。
+
+### 尝试
+
+- 抽两个 Port（`src/medvlm/ports/models.py`）：
+  - `TextModel.complete(prompt, ...)`：Planner 只吃文本事实；
+  - `VisionModel.generate(image, prompt, ...)`：Reporter 才持有图像。
+- 新增 `src/medvlm/adapters/`：
+  - `openai_compat.py`：标准库 `urllib` 调 `/chat/completions`，文本/视觉两种客户端；4xx 不重试，5xx/网络错误按 `api_max_retries` 重试；
+  - `mock.py`：`MockTextModel` 按队列返回合法/非法 JSON，用于测试；
+  - `router.py`：`resolve_models()` 按 profile 组装 `ModelBundle(planner, reporter)`。
+- 新增 `src/medvlm/privacy.py`：`deidentify_text()` 去身份证、手机号、邮箱、姓名；保留 CT 值和 ROI 数值。
+- `config.py` 新增 `DeploymentSettings`：`profile`、`image_upload`、`text_upload`、`api_base_url`、`api_key_env`、`api_model`、`api_timeout_s`、`api_max_retries`，并做跨字段校验：
+  - `local` 禁止上传；
+  - `hybrid` 必须 `image_upload=never`，文本只能 `deidentified/allowed`；
+  - `cloud` 必须 `image_upload=allowed` 且文本不能 `none`；
+  - hybrid/cloud 必须有 API 地址、模型名、key 环境变量。
+- `LLMPlanner` 改成 `TextModel | VisionLanguageModel`，优先 `complete()`；只有本地旧模型没有 `complete` 时才回退 `generate(image, prompt)`，该路径只用于 local 兼容。
+- `AgentContext` 加 `reporter`；`compose_report` 用 `ctx.reporter or ctx.model`；`AgentRuntime` 暴露 `reporter`，trace `start` 记录 `reporter/profile`。
+- CLI `agent run --profile local|hybrid|cloud`；mock 只允许 local；cloud 用占位 VLM 构造 bundle 后取 API reporter；`doctor` 增加部署检查（hybrid/cloud 缺 key 直接 FAIL，cloud 跳过本地权重检查）。
+- 新增 `configs/serve.hybrid.example.yaml`（本地 2B Reporter + API 文本 Planner，不含真实 key）。
+- 新增 `tests/test_deployment.py`，并补 doctor/CLI 测试；覆盖 profile 校验、脱敏、路由、4xx/5xx 重试、纯文本 Planner、Reporter 注入、示例配置加载。
+
+### 结果（可复现）
+
+- `pytest`：**319 passed, 2 skipped**（约 26.1 s）；
+- `ruff check src tests scripts`：通过；
+- 默认 `Settings()` 仍是 local，旧配置不受影响；
+- `mock + hybrid` 在 CLI 直接报错，避免“假 API”被当成真实部署；
+- 真实 API **未调用**：只用 fake `_post_json` 验证请求体、鉴权、重试与脱敏；hybrid/cloud 的 20/40 例评测尚未跑。
+
+### 取舍
+
+- **先做架构微调，不做模型微调/微服务。** 没有真实数据，微调 2B 只会学模板；4 GB 也微调不了 2B。先把模型替换和数据边界做对。
+- **local 仍是开源默认**，因为 clone 下来要能离线跑；医院方案的默认候选是 `hybrid`（图像不出本地、文本脱敏），`cloud` 只在机构明确授权时使用。
+- **不用 LangChain Agent 作为核心**：LangGraph 已用于 M2 流程；临床动作边界用 119 行 `policy.py` 状态机，比通用 ReAct 更容易证明和测试。LangChain 只适合放 adapter 层。
+- **没有引入 OpenAI SDK**：标准库实现足够小，减少依赖和供应链审查；代价是要自己处理供应商差异。
+- **脱敏只做轻量规则**，不是完整 PHI 去标识化；文档和代码都明确这一点，不把“能跑”说成“合规”。
+
+### 面试一句
+
+> 我把 Planner 和 Reporter 拆成两个 Port：Planner 只吃文本事实，Reporter 才读图；同一套运行时可以在 local/hybrid/cloud 三种形态下跑，hybrid 的图像不出本地、文本脱敏后再上传。当前只完成接口和契约测试，真实 API 与 hybrid 评测还没做，我不会把它说成已经上线。

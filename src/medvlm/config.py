@@ -210,6 +210,67 @@ class WorkflowSettings:
 
 
 @dataclass
+class DeploymentSettings:
+    """部署形态与数据边界。
+
+    ``local``：
+        全部本地，不读 API key，不允许任何上传。
+    ``hybrid``：
+        本地 Reporter 读影像，API 只接收脱敏文本事实；图像绝不出本地。
+    ``cloud``：
+        Planner 和 Reporter 都可以走 API；必须显式允许图像上传。
+    """
+
+    profile: str = "local"  # local | hybrid | cloud
+    image_upload: str = "never"  # never | allowed
+    text_upload: str = "none"  # none | deidentified | allowed
+    api_base_url: str = "https://api.openai.com/v1"
+    api_key_env: str = "MEDVLM_API_KEY"
+    api_model: str = ""
+    api_timeout_s: float = 60.0
+    api_max_retries: int = 2
+
+    def validate(self) -> None:
+        if self.profile not in {"local", "hybrid", "cloud"}:
+            raise ValueError(
+                f"未知 deployment.profile: {self.profile!r}（可选 local / hybrid / cloud）"
+            )
+        if self.image_upload not in {"never", "allowed"}:
+            raise ValueError("deployment.image_upload 只能是 never 或 allowed")
+        if self.text_upload not in {"none", "deidentified", "allowed"}:
+            raise ValueError(
+                "deployment.text_upload 只能是 none / deidentified / allowed"
+            )
+        if self.api_timeout_s <= 0:
+            raise ValueError("deployment.api_timeout_s 必须为正数")
+        if self.api_max_retries < 0:
+            raise ValueError("deployment.api_max_retries 不能为负数")
+
+        if self.profile == "local":
+            if self.image_upload != "never" or self.text_upload != "none":
+                raise ValueError("local profile 不允许上传图像或文本")
+            return
+
+        if not self.api_base_url.strip():
+            raise ValueError(f"{self.profile} profile 需要 deployment.api_base_url")
+        if not self.api_model.strip():
+            raise ValueError(f"{self.profile} profile 需要 deployment.api_model")
+        if not self.api_key_env.strip():
+            raise ValueError("deployment.api_key_env 不能为空")
+
+        if self.profile == "hybrid":
+            if self.image_upload != "never":
+                raise ValueError("hybrid profile 必须设置 image_upload=never")
+            if self.text_upload == "none":
+                raise ValueError("hybrid profile 需要 text_upload=deidentified 或 allowed")
+        if self.profile == "cloud":
+            if self.image_upload != "allowed":
+                raise ValueError("cloud profile 必须显式设置 image_upload=allowed")
+            if self.text_upload == "none":
+                raise ValueError("cloud profile 需要 text_upload=deidentified 或 allowed")
+
+
+@dataclass
 class Settings:
     """应用总配置。"""
 
@@ -219,6 +280,7 @@ class Settings:
     safety: SafetySettings = field(default_factory=SafetySettings)
     agent: AgentSettings = field(default_factory=AgentSettings)
     workflow: WorkflowSettings = field(default_factory=WorkflowSettings)
+    deployment: DeploymentSettings = field(default_factory=DeploymentSettings)
     log_level: str = "INFO"
     seed: int = 42
 
@@ -230,6 +292,7 @@ class Settings:
             self.safety,
             self.agent,
             self.workflow,
+            self.deployment,
         ):
             section.validate()
         return self
@@ -263,6 +326,7 @@ class Settings:
             "safety": _as_dict(self.safety),
             "agent": _as_dict(self.agent),
             "workflow": _as_dict(self.workflow),
+            "deployment": _as_dict(self.deployment),
             "log_level": self.log_level,
             "seed": self.seed,
         }

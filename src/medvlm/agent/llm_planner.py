@@ -31,6 +31,7 @@ from medvlm.agent.tools import build_default_registry
 from medvlm.agent.trace import TraceRecorder
 from medvlm.agent.types import Decision, Phase
 from medvlm.models.base import VisionLanguageModel
+from medvlm.ports.models import TextModel
 
 PLANNER_SYSTEM = """你是医学影像 Agent 的规划器。你只能输出一个 JSON 对象，不要输出解释、Markdown 或代码块。
 
@@ -56,11 +57,15 @@ class PlannerUnavailable(RuntimeError):
 
 
 class LLMPlanner:
-    """用视觉语言模型做一步决策；失败时按配置回退到 RulePlanner。"""
+    """用文本模型做一步决策；失败时按配置回退到 RulePlanner。
+
+    ``model`` 优先实现 ``TextModel.complete``，此时 Planner 完全不接触影像；
+    为了兼容 M1 的本地视觉模型，仍保留旧 ``generate(image, prompt)`` 路径。
+    """
 
     def __init__(
         self,
-        model: VisionLanguageModel,
+        model: TextModel | VisionLanguageModel,
         registry: ToolRegistry | None = None,
         *,
         fallback: Planner | None = None,
@@ -91,13 +96,7 @@ class LLMPlanner:
                 remaining_steps=max(0, state.ctx.settings.agent.max_steps - state.step),
             )
             try:
-                raw = self.model.generate(
-                    state.ctx.image,
-                    prompt,
-                    max_new_tokens=state.ctx.settings.agent.planner_max_tokens,
-                    temperature=0.0,
-                    do_sample=False,
-                )
+                raw = self._complete(state, prompt)
             except Exception as exc:  # noqa: BLE001 - 模型失败必须可降级
                 last_error = f"{type(exc).__name__}: {exc}"
                 self._event("planner_error", attempt=attempt, error=last_error)
@@ -136,6 +135,25 @@ class LLMPlanner:
             arguments=decision.arguments,
             reason=f"LLM Planner 回退：{last_error or '解析失败'}；{decision.reason}",
             phase=decision.phase,
+        )
+
+    # ------------------------------------------------------------------ model
+    def _complete(self, state: AgentState, prompt: str) -> str:
+        complete = getattr(self.model, "complete", None)
+        if callable(complete):
+            return complete(
+                prompt,
+                max_new_tokens=state.ctx.settings.agent.planner_max_tokens,
+                temperature=0.0,
+                do_sample=False,
+            )
+        # 兼容 M1 的视觉模型：Planner 仍会看到原图，仅用于 local profile。
+        return self.model.generate(
+            state.ctx.image,
+            prompt,
+            max_new_tokens=state.ctx.settings.agent.planner_max_tokens,
+            temperature=0.0,
+            do_sample=False,
         )
 
     # ------------------------------------------------------------------ prompt

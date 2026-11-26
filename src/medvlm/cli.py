@@ -122,6 +122,11 @@ def build_parser() -> argparse.ArgumentParser:
     agent_run.add_argument("--prompt", help="用户问题")
     agent_run.add_argument("--modality", help="实际检查模态，例如 CT / MRI")
     agent_run.add_argument(
+        "--profile",
+        choices=["local", "hybrid", "cloud"],
+        help="部署形态：local 全本地 / hybrid 本地影像+API 文本 Planner / cloud API VLM",
+    )
+    agent_run.add_argument(
         "--planner", choices=["rule", "fake", "scripted", "llm"], help="Planner 类型，默认按配置"
     )
     agent_run.add_argument(
@@ -275,6 +280,8 @@ def _settings_from_args(args: argparse.Namespace) -> Settings:
 
     if getattr(args, "planner", None):
         settings.agent.planner = args.planner
+    if getattr(args, "profile", None):
+        settings.deployment.profile = args.profile
     if getattr(args, "max_steps", None):
         settings.agent.max_steps = args.max_steps
     if getattr(args, "max_tool_calls", None):
@@ -358,6 +365,7 @@ def _cmd_diagnose(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
+    from medvlm.adapters import resolve_models
     from medvlm.agent import (
         AgentRuntime,
         LLMPlanner,
@@ -369,11 +377,21 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
     from medvlm.factory import build_rag
     from medvlm.imaging import load_image
     from medvlm.models import create_model
+    from medvlm.models.mock import MockVLM
+
+    profile = settings.deployment.profile
+    if settings.model.backend == "mock" and profile != "local":
+        raise ValueError("mock 后端只能用于 local profile；hybrid/cloud 需要真实模型")
 
     image = load_image(args.image, max_pixels=settings.model.max_image_pixels)
-    model = create_model(settings.model)
+    # cloud 下 Reporter 走 API，不需要把本地 VLM 加载一遍；model 仅作为运行时占位。
+    model = MockVLM(name="cloud-placeholder") if profile == "cloud" else create_model(settings.model)
     rag = build_rag(settings) if settings.rag.enabled else None
     registry = build_default_registry()
+    bundle = resolve_models(settings, model)
+    if profile == "cloud":
+        # cloud 下 Reporter 就是运行时的视觉模型；占位对象只用于构造 bundle。
+        model = bundle.reporter
 
     planner_name = settings.agent.planner
     if getattr(args, "no_fallback", False) and planner_name != "llm":
@@ -383,14 +401,21 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
         planner = ScriptedPlanner(parse_script(raw_script))
     elif planner_name == "llm":
         planner = LLMPlanner(
-            model,
+            bundle.planner or model,
             registry,
             allow_fallback=not getattr(args, "no_fallback", False),
         )
     else:
         planner = RulePlanner()
 
-    runtime = AgentRuntime(model, rag, settings, planner=planner, registry=registry)
+    runtime = AgentRuntime(
+        model,
+        rag,
+        settings,
+        planner=planner,
+        registry=registry,
+        reporter=bundle.reporter,
+    )
     from uuid import uuid4
 
     request_id = f"cli-{uuid4().hex[:10]}"

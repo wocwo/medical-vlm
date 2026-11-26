@@ -1,0 +1,55 @@
+# Hybrid 部署示例：本地 Reporter 读影像，API 只做文本 Planner。
+# 用法：
+#   set MEDVLM_API_KEY=...       # PowerShell: $env:MEDVLM_API_KEY="..."
+#   python -m medvlm doctor --config configs/serve.hybrid.example.yaml
+#   python -m medvlm agent run --config configs/serve.hybrid.example.yaml \
+#     --image data/eval/hallucination/images/syn-abn-001.png \
+#     --prompt "这张头颅 CT 有没有出血征象？" --out reports/hybrid-demo
+#
+# 数据边界：image_upload 必须是 never；文本按 deidentified 脱敏后再发 API。
+
+model:
+  backend: qwen2_5_vl
+  name_or_path: D:/medvlm-models/Qwen2-VL-2B-Instruct
+  dtype: bfloat16
+  device_map: cuda
+  quantization: 4bit
+  max_new_tokens: 128
+  temperature: 0.3
+  top_p: 0.9
+  do_sample: false
+  max_image_pixels: 65536
+  generate_timeout_s: 120
+
+rag:
+  enabled: true
+  index_dir: data/index/seed
+  kb_path: data/kb/seed_kb.jsonl
+  embedding_model: hashing
+  embedding_dim: 2048
+  top_k: 3
+  min_score: 0.15
+  hybrid_alpha: 0.5
+  auto_build_index: true
+
+agent:
+  planner: llm
+  max_steps: 12
+  max_tool_calls: 16
+  max_per_tool: 3
+  max_wall_time_s: 180
+  report_max_tokens: 256
+  planner_max_tokens: 160
+
+deployment:
+  profile: hybrid
+  image_upload: never
+  text_upload: deidentified
+  api_base_url: https://api.openai.com/v1
+  api_key_env: MEDVLM_API_KEY
+  api_model: gpt-4.1-mini
+  api_timeout_s: 60
+  api_max_retries: 2
+
+log_level: INFO
+seed: 42

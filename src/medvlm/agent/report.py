@@ -73,7 +73,8 @@ def compose_report(
     rois = _rois(measure.data["rois"])
     retrieved = int(rag.data.get("used", 0) if rag is not None else 0)
     prompt = _build_prompt(ctx, facts, measure, red_flags, rag, reason)
-    raw = ctx.model.generate(
+    reporter = ctx.reporter or ctx.model
+    raw = reporter.generate(
         ctx.image,
         prompt,
         max_new_tokens=ctx.settings.agent.report_max_tokens,

@@ -140,6 +140,28 @@ def test_agent_run_writes_outputs(tmp_path: Path, capsys):
     ]
     assert events[0] == "start"
     assert events[-1] == "end"
+    start = json.loads((out_dir / "trace.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert start["profile"] == "local"
+
+
+def test_agent_hybrid_profile_requires_api_config(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(
+            [
+                "agent",
+                "run",
+                "--mock",
+                "--no-rag",
+                "--image",
+                str(SAMPLE_IMAGE),
+                "--prompt",
+                "这张 CT 有没有出血？",
+                "--profile",
+                "hybrid",
+            ]
+        )
+    assert excinfo.value.code == 2
+    assert "api_model" in capsys.readouterr().err
 
 
 def test_no_fallback_requires_llm_planner():
