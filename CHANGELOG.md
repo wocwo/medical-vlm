@@ -1,5 +1,43 @@
 # 变更记录
 
+## 0.7.4 — claim 误伤修正 + hybrid no-fallback 20 例
+
+0.7.3 的 claim 规则把“周围可见低密度水肿带”也当成“低密度病灶”，导致
+`syn-abn-001` 这类“高密度 80 HU + 周围低密度水肿”的正常描述被降级为 safe_mode。
+0.7.4 只对真正的低密度病灶（“低密度影/低密度 30–40 HU”）做矛盾判断，
+“低密度水肿/低密度带”放行；原有“低密度 30–40 HU 称出血”仍会拦截。
+
+同时跑完 hybrid no-fallback 20 例：
+
+| 指标 | 结果 |
+| --- | --- |
+| 状态 | completed=13、refused=7、failed=0 |
+| 应出报告 | 13/13 完成 |
+| 应拒答 | 7/7 正确 |
+| safe_mode | 7/20（全部为正确拒答） |
+| forbidden | 0 |
+| abnormal 保留 | 7/8（纯 abnormal 5/5；1 例 modality 正确拒答被指标计入丢失） |
+| numeric | 100% |
+| Planner 回退 | 0/73 |
+| 解析/守卫错误 | 1 / 0 |
+| p50/p95 | 14.4 / 20.7 s |
+
+“completed/20=65%”不是失败率：7 个 refused 里 5 个 artifact、1 个 modality、1 个 blank
+本来就应该拒答。
+
+### 验证
+
+- `pytest`：**329 passed, 2 skipped**；
+- `ruff check src tests scripts`：通过；
+- 真实 hybrid 单例 `syn-abn-001`：`completed`、5 步、18.3 s，`claim_grounding` pass；
+- API 只做文本 Planner，Reporter 仍是本地 2B；报告语义质量没有因此提升。
+
+### 已知限制
+
+- 规则仍可能误伤/漏检复杂句；目前只覆盖 ROI 可证明的断言；
+- 20 例是小样本，且为合成数据；不能据此做临床有效性结论；
+- 真实医院部署仍缺医生复核、审计、权限、PACS/HIS 和真实数据验证。
+
 ## 0.7.3 — claim 级证据校验
 
 0.7.2 只清洗了提示词泄漏，没有解决“低密度 30–40 HU，符合脑出血”这类

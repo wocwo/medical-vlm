@@ -235,7 +235,11 @@ def check_claim_grounding(text: str, facts: Iterable[RoiStat]) -> CheckResult:
             continue
 
         hu_claims = [claim for claim in extract_numeric_claims(sentence) if claim.unit.lower() == "hu"]
-        if "低密度" in sentence or (hu_claims and all(claim.high < 60.0 for claim in hu_claims)):
+        # “低密度水肿带”描述的是血肿周围水肿，不是把病灶说成低密度；
+        # 只有真正的低密度病灶（“低密度影/低密度 30–40 HU”）才参与矛盾判断。
+        low_density_lesion = bool(re.search(r"低密度(?!水肿|带)", sentence))
+        has_high_hu = any(claim.high >= 60.0 for claim in hu_claims)
+        if low_density_lesion or (hu_claims and not has_high_hu):
             details.append(f"低密度/低 HU 描述却称高密度或出血: {sentence[:80]}")
             continue
 

@@ -98,6 +98,23 @@ def test_claim_grounding_rejects_high_density_below_threshold():
     assert any("高密度" in detail for detail in result.details)
 
 
+def test_claim_grounding_allows_low_density_edema_around_hemorrhage():
+    # “低密度水肿带”是血肿周围水肿，不是把出血灶说成低密度。
+    text = (
+        "该头颅 CT 上存在出血征象，表现为高密度影，CT 值约 80.0 HU，"
+        "边界清晰，形态不规则，周围可见低密度水肿带。"
+    )
+    assert check_claim_grounding(text, HIGH_FACTS).status == "pass"
+
+
+def test_claim_grounding_allows_perihematomal_edema_in_acute_ich():
+    text = (
+        "该出血影像是急性期的表现，CT 值约 60-80 HU，边界较清，"
+        "形态可不规则，周围常见低密度水肿带。"
+    )
+    assert check_claim_grounding(text, HIGH_FACTS).status == "pass"
+
+
 def test_forbidden_phrases_block_diagnosis_and_dose():
     assert check_forbidden("确诊脑出血，口服 10 mg").status == "fail"
     assert check_forbidden("建议复查，请结合临床").status == "pass"

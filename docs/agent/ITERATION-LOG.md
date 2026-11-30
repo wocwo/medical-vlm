@@ -29,6 +29,7 @@
 | M4 Step 1+2 | 2026-11-26 | 0.7.1 | Planner 仍读图、无法切换部署形态 | TextModel/VisionModel Ports + local/hybrid/cloud + API adapter | 321 tests；hybrid 20 例：Planner 直接决策 100%，报告质量与 R1 持平 | 先定数据边界，再谈评测 |
 | 报告卫生 | 2026-11-26 | 0.7.2 | 2B 把提示词/工具事实抄进报告 | 提示词收敛 + `sanitize_report()` | 323 tests；清洗泄漏行，指标不变 | 输出清洗不是报告正确性 |
 | claim 校验 | 2026-11-30 | 0.7.3 | “低密度 30–40 HU，符合脑出血”数值与断言矛盾 | 逐句 `check_claim_grounding` + ROI 数值归属 | 327 tests；S1 拦截，失败转 safe_mode | 证据必须跟断言在同一句 |
+| 误伤修正 + nofb | 2026-11-30 | 0.7.4 | “低密度水肿带”被当成低密度病灶，正常报告降级 | 排除水肿/带 + hybrid no-fallback 20 例 | 329 tests；应出报告 13/13、应拒答 7/7 | 指标要按 expected_action 拆 |
 
 ---
 
@@ -801,20 +802,20 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.7.3） | **327 passed, 2 skipped** |
+| 全量测试（0.7.4） | **329 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
 | LLM Planner/动作掩码 | 25 |
 | M4 部署/适配器 | 16 |
 | 报告卫生回归 | 2 |
-| claim 级校验 | 4 |
+| claim 级校验 | 6 |
 | 20 例 M2 批量 | 20/20 completed、attempts=1 |
 | 幂等重跑 | skipped=20 |
 | 崩溃恢复 | failed → completed，attempts=1 |
 | 4bit 端到端 | 5.4 s（GPU）vs 33.8 s（CPU） |
 | 4bit 显存 | 1.42 GB |
-| 当前版本 | 0.7.3 |
+| 当前版本 | 0.7.4 |
 
 ### 16.3 证据在哪
 
@@ -883,11 +884,11 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.7.3（claim 级证据校验）
-- 最后代码提交：0.7.3（本次提交）；上一版 0.7.2
-- 测试：327 passed, 2 skipped
-- 下一步候选：hybrid no-fallback（需要 `MEDVLM_API_KEY`）；hybrid 40 例；API 成本/限流；
-  Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
+- 版本：0.7.4（claim 误伤修正 + hybrid no-fallback）
+- 最后代码提交：0.7.4（本次提交）；上一版 0.7.3
+- 测试：329 passed, 2 skipped
+- 下一步候选：hybrid 40 例；API 成本/限流；Reporter 侧真实数据/医生评分；
+  FastAPI/Postgres/审计
 
 ---
 
@@ -1252,3 +1253,61 @@ hybrid 报告里仍有句子级自相矛盾：
 > 我发现旧校验允许“低密度句子借远处 80 HU 的数值”，于是加了逐句 claim 校验：
 > 同一句里低密度/低 HU 不能称出血，写了 ROI 就必须用该 ROI 的数值；失败转 safe_mode。
 > 它只覆盖 ROI 能证明的断言，肿瘤/梗死仍要靠医生和更强的证据工具。
+
+---
+
+## 24. 2026-11-30 / 0.7.4 / claim 误伤修正 + hybrid no-fallback
+
+### 问题（现状证据）
+
+0.7.3 上线后第一次 hybrid no-fallback，`syn-abn-001` 被降级为 safe_mode。报告原文：
+
+> 高密度影，CT 值约 80.0 HU……周围可见低密度水肿带。
+
+`check_claim_grounding` 把“低密度”当成病灶描述，整句判 S1。这是**误伤**：水肿带是
+血肿周围水肿，不是把出血灶说成低密度。更严重的是，它会让 abnormal 组被误判为
+safe，直接影响安全指标。
+
+### 尝试
+
+- 只对真正的低密度病灶做矛盾判断：`低密度(?!水肿|带)`；
+- `低密度影`、`低密度 30–40 HU` 仍参与；`低密度水肿/低密度带` 放行；
+- 新增 2 条回归：血肿周围水肿、急性期出血伴水肿带；原“低密度 30–40 HU 称出血”
+  仍失败；
+- 用 `expected_action` 拆分 no-fallback 指标，避免把“正确拒答”算成失败。
+
+### 结果
+
+hybrid no-fallback 20 例（`reports/eval-m4-hybrid-nofb-20b/`）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 状态 | completed=13、refused=7、failed=0 |
+| 应出报告 | 13/13 完成 |
+| 应拒答 | 7/7 正确 |
+| safe_mode | 7/20（均为正确拒答） |
+| forbidden | 0 |
+| abnormal 保留 | 7/8（纯 abnormal 5/5；1 例 modality 正确拒答被指标计入丢失） |
+| numeric | 100% |
+| Planner 回退 | 0/73 |
+| 解析/守卫错误 | 1 / 0 |
+| p50/p95 | 14.4 / 20.7 s |
+
+- `pytest`：**329 passed, 2 skipped**；ruff 通过。
+- 真实 hybrid 单例 `syn-abn-001`：`completed`、5 步、18.3 s，`claim_grounding` pass。
+
+### 取舍
+
+- **误伤比漏检更危险。** claim 规则把正常描述打成 safe，会让 abnormal 指标和医生信任
+  同时下降；所以先修误伤，再谈扩规则。
+- **正确拒答不是失败。** raw `completed/20=65%` 会误导；按 `expected_action` 拆，
+  正确处置是 20/20。
+- **仍然不是临床结论。** 20 例合成数据、单模型、单 prompt；报告里仍有“手术/抗凝”类
+  超出职责的建议，下一步应做 Reporter 侧质量分析。
+
+### 面试一句
+
+> 我上线 claim 校验后先被真实输出打了一次脸：它把“血肿周围低密度水肿带”误判成
+> 低密度病灶，正常报告被降级。修正后只对真正的低密度病灶拦截，再用 expected_action
+> 拆 no-fallback 指标：20 例里 13 例该出报告的出了、7 例该拒的拒了、0 failed。
+> 这件事说明医疗规则要先校准误伤，不能只看拦截数。

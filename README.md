@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-327%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-329%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 327 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 329 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -338,8 +338,14 @@ hybrid 报告还暴露了 2B 把提示词抄进正文的问题（“共 9 个 RO
 或 `r1c1` 的数值实际来自 `r2c2`，会直接判 S1；失败仍走 Repair → safe_mode。
 它只覆盖 ROI 能证明的断言，不覆盖肿瘤/梗死等影像语义。
 
-尚未做：hybrid 40 例、hybrid + no-fallback、API 成本/限流、FastAPI/Postgres/审计、
-真实数据验证。`tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
+0.7.4 修正 claim 误伤（“低密度水肿带”不是低密度病灶），并跑完 **hybrid no-fallback 20 例**：
+completed 13、refused 7、failed 0；应出报告 13/13 完成、应拒答 7/7 正确；
+safe 7/20（均为正确拒答）、forbidden 0、abnormal 7/8、numeric 100%；
+Planner 回退 0/73、解析 1、守卫 0；p50/p95 **14.4/20.7 s**。原始
+`completed/20=65%` 不是失败率，因为 7 个 refused 是应该拒答的 artifact/modality/blank。
+
+尚未做：hybrid 40 例、API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
+`tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
 ## API
 
@@ -474,7 +480,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.7.3 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.7.4 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 
