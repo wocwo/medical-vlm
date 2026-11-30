@@ -28,6 +28,7 @@
 | 4B 探针 | 2026-11-26 | `76e8b92` | 换大模型能否解决状态跟踪 | Qwen3-VL-4B 4bit，nofb 20 例 | 13/20、应出报告 13/13；但显存剩 93–147 MiB、p95 24.5 s | 能力有用，硬件不过门线，删除 |
 | M4 Step 1+2 | 2026-11-26 | 0.7.1 | Planner 仍读图、无法切换部署形态 | TextModel/VisionModel Ports + local/hybrid/cloud + API adapter | 321 tests；hybrid 20 例：Planner 直接决策 100%，报告质量与 R1 持平 | 先定数据边界，再谈评测 |
 | 报告卫生 | 2026-11-26 | 0.7.2 | 2B 把提示词/工具事实抄进报告 | 提示词收敛 + `sanitize_report()` | 323 tests；清洗泄漏行，指标不变 | 输出清洗不是报告正确性 |
+| claim 校验 | 2026-11-30 | 0.7.3 | “低密度 30–40 HU，符合脑出血”数值与断言矛盾 | 逐句 `check_claim_grounding` + ROI 数值归属 | 327 tests；S1 拦截，失败转 safe_mode | 证据必须跟断言在同一句 |
 
 ---
 
@@ -800,19 +801,20 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.7.2） | **323 passed, 2 skipped** |
+| 全量测试（0.7.3） | **327 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
 | LLM Planner/动作掩码 | 25 |
 | M4 部署/适配器 | 16 |
 | 报告卫生回归 | 2 |
+| claim 级校验 | 4 |
 | 20 例 M2 批量 | 20/20 completed、attempts=1 |
 | 幂等重跑 | skipped=20 |
 | 崩溃恢复 | failed → completed，attempts=1 |
 | 4bit 端到端 | 5.4 s（GPU）vs 33.8 s（CPU） |
 | 4bit 显存 | 1.42 GB |
-| 当前版本 | 0.7.2 |
+| 当前版本 | 0.7.3 |
 
 ### 16.3 证据在哪
 
@@ -881,11 +883,11 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.7.2（报告输出卫生）
-- 最后代码提交：0.7.2（本次提交）；上一版 0.7.1
-- 测试：323 passed, 2 skipped
+- 版本：0.7.3（claim 级证据校验）
+- 最后代码提交：0.7.3（本次提交）；上一版 0.7.2
+- 测试：327 passed, 2 skipped
 - 下一步候选：hybrid no-fallback（需要 `MEDVLM_API_KEY`）；hybrid 40 例；API 成本/限流；
-  Reporter 侧 claim 级证据校验/真实数据/医生评分；FastAPI/Postgres/审计
+  Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
 
 ---
 
@@ -1197,3 +1199,56 @@ hybrid 20 例的报告里出现提示词/工具事实泄漏：
 
 > hybrid 报告暴露了 2B 把提示词抄进正文的问题，我加了生成后清洗和提示词收敛；
 > 但我明确说这只是输出卫生，不是报告正确性——真正的瓶颈仍是 Reporter 的证据落地。
+
+---
+
+## 23. 2026-11-30 / 0.7.3 / claim 级证据校验
+
+### 问题（现状证据）
+
+hybrid 报告里仍有句子级自相矛盾：
+
+> 低密度 30–40 HU，符合脑出血。
+
+旧 Verifier 的两个检查都拦不住：
+
+- `check_numeric` 只要求数值能在**任意** ROI 找到，远处 80 HU 可以给低密度句子背书；
+- `check_findings` 只要求**全图**存在高密度，不检查“这句话引用的 ROI/数值”是否一致。
+
+另外，Windows 控制台用 GBK 打印 `mm²` 会抛 `UnicodeEncodeError`，CLI 在报告已写完后
+以 exit 2 退出；这不是模型问题，但会让真实运行看起来“失败”。
+
+### 尝试
+
+- 在 `verify.py` 新增 `check_claim_grounding(report, facts)`：
+  - 按句号/问号/换行/分号切句；
+  - 阳性“高密度/出血/血肿”句子若同时写“低密度”或所有 HU 都 < 60，判 S1；
+  - 句子里有唯一 `rXcY` 和 HU 数值时，数值必须属于该 ROI，不能跨 ROI 借用；
+  - “未见高密度”等否定句跳过；
+  - 接入 `verify_report()`，失败仍走 Repair，仍失败则 `safe_mode`。
+- 新增 4 条 `tests/test_verify.py`：低密度+出血、ROI 数值错配、否定句、高密度但 HU<60。
+- CLI 启动时 `_configure_stdio()` 把 stdout/stderr 配成 UTF-8 + `errors="replace"`；
+  文件仍始终 UTF-8。
+- 真实 4bit 单例 `syn-abn-001` 复跑：`completed`、4 步、6.7 s；`verification.checks`
+  已包含 `claim_grounding`。
+
+### 结果
+
+- `pytest`：**327 passed, 2 skipped**（15.71 s）；
+- `ruff check src tests scripts`：通过；
+- 真实单例报告仍是“脑肿瘤/手术”这类条件性建议，说明 claim 校验只覆盖 ROI 可证明的
+  断言，不覆盖肿瘤/梗死等语义。
+
+### 取舍
+
+- **只校验能证明的。** 高密度/出血/数值归属有 ROI 统计；肿瘤、梗死、水肿没有对应工具，
+  强行做规则会制造假阳性，所以不做。
+- **失败宁可 safe_mode。** claim 校验不试图“文本手术”改写句子；修复不了就降级为事实清单，
+  避免把矛盾报告发给医生。
+- **CLI 编码是工程问题，不是模型问题。** 单独修，避免和医学逻辑混在一起。
+
+### 面试一句
+
+> 我发现旧校验允许“低密度句子借远处 80 HU 的数值”，于是加了逐句 claim 校验：
+> 同一句里低密度/低 HU 不能称出血，写了 ROI 就必须用该 ROI 的数值；失败转 safe_mode。
+> 它只覆盖 ROI 能证明的断言，肿瘤/梗死仍要靠医生和更强的证据工具。

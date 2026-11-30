@@ -26,12 +26,12 @@
 
 ```
 影像(JPEG/PNG/DICOM) → 质量闸门 → 3×3 ROI 确定性测量 → 混合检索(KB 24 条)
-→ 单次 VLM 生成 → 9 条规则校验 → 定向修复 → 仍失败则 safe_mode 事实清单
+→ 单次 VLM 生成 → 11 条规则校验 → 定向修复 → 仍失败则 safe_mode 事实清单
 ```
 
 **技术栈**：Python 3.10-3.12、Pydantic v2、FastAPI、NumPy/Pillow；模型为本地
 Qwen2-VL-2B-Instruct，4-bit 量化后在 4 GB 笔记本显存上 1.42-1.69 GB 峰值运行。
-321 个测试全绿，纯 CPU 可跑（mock 后端）。
+327 个测试全绿，纯 CPU 可跑（mock 后端）。
 
 **它已经解决的真问题**（这是本项目唯一有价值的部分，请重点审这一段）：
 
@@ -208,12 +208,12 @@ CaseState(case_id, image_ref, question, phase, facts, tool_results,
 
 ## 10. 现有的、可复用的资产（避免重复造）
 
-- 9 项规则校验 + 行级定向修复 + safe_mode 模板（已验证有效，数字见 §1）；
+- 11 项规则校验（含 claim 级证据校验）+ 行级定向修复 + safe_mode 模板；
 - 40 例幻觉机制集（异常/正常/伪影/对抗各 10 例）与评分脚本 `score_reports.py`；
 - 26 个错误码的 taxonomy + 标注指南 + κ 判定流程；
 - CPU/GPU 双后端、4-bit 量化实测数据、离线部署脚本、doctor 体检；
-- 321 个测试（含 M2 workflow 25 条、M3 runtime benchmark 10 条、LLM Planner/动作掩码 25 条、
-  M4 部署与适配器 16 条）与 CI（3 个 Python 版本）。
+- 327 个测试（含 M2 workflow 25 条、M3 runtime benchmark 10 条、LLM Planner/动作掩码 25 条、
+  M4 部署与适配器 16 条、claim 级校验 4 条）与 CI（3 个 Python 版本）。
 
 ---
 

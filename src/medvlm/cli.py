@@ -207,7 +207,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _configure_stdio() -> None:
+    """Windows 控制台默认 GBK，报告里的 ``mm²`` 会直接抛 UnicodeEncodeError。
+
+    不改变文件写入（始终 UTF-8），只让 stdout/stderr 在遇到控制台不支持的字符时
+    用替换符而不是让整个命令失败；JSON 输出仍保持 UTF-8。
+    """
+
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            continue
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

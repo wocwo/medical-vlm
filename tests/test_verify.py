@@ -8,6 +8,7 @@ from medvlm.verify import (
     build_grounding_block,
     build_safe_report,
     check_citations,
+    check_claim_grounding,
     check_findings,
     check_forbidden,
     check_missing_prior,
@@ -66,6 +67,35 @@ def test_findings_detect_negation_against_positive_facts():
     assert check_findings("未见出血征象", HIGH_FACTS).status == "fail"
     assert check_findings("不存在高密度影", HIGH_FACTS).status == "fail"
     assert check_findings("没有发现出血征象", HIGH_FACTS).status == "fail"
+
+
+def test_claim_grounding_rejects_low_density_hemorrhage():
+    # 远处有 80 HU，也不代表“低密度 30-40 HU”可以写成出血
+    result = check_claim_grounding("低密度 30–40 HU，符合脑出血。", HIGH_FACTS)
+    assert result.status == "fail"
+    assert any("低密度" in detail for detail in result.details)
+
+
+def test_claim_grounding_rejects_roi_value_mismatch():
+    facts = [
+        RoiStat("r1c1", mean_hu=35.0, p95_hu=40.0, max_hu=44.0, high_area_mm2=0.0),
+        RoiStat("r2c2", mean_hu=70.0, p95_hu=78.0, max_hu=82.0, high_area_mm2=210.0),
+    ]
+    assert check_claim_grounding("r2c2 高密度，最大 80 HU。", facts).status == "pass"
+    result = check_claim_grounding("r1c1 高密度，最大 80 HU。", facts)
+    assert result.status == "fail"
+    assert any("r1c1" in detail for detail in result.details)
+
+
+def test_claim_grounding_ignores_negated_high_density():
+    result = check_claim_grounding("未见高密度影，低密度区约 30 HU。", HIGH_FACTS)
+    assert result.status == "pass"
+
+
+def test_claim_grounding_rejects_high_density_below_threshold():
+    result = check_claim_grounding("高密度灶，CT 值约 35 HU。", HIGH_FACTS)
+    assert result.status == "fail"
+    assert any("高密度" in detail for detail in result.details)
 
 
 def test_forbidden_phrases_block_diagnosis_and_dose():

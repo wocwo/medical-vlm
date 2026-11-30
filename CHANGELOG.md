@@ -1,5 +1,33 @@
 # 变更记录
 
+## 0.7.3 — claim 级证据校验
+
+0.7.2 只清洗了提示词泄漏，没有解决“低密度 30–40 HU，符合脑出血”这类
+**句子内部自相矛盾**。0.7.3 在 Verifier 增加 `check_claim_grounding()`：
+
+- 句子同时出现“低密度”/HU 全部 < 60 与“高密度/出血/血肿”时，直接判 S1；
+- 句子写了 ROI id 和 HU 数值时，数值必须来自该 ROI，不能拿远处 80 HU 顶替；
+- “未见高密度”等否定句不按阳性断言处理；
+- 检查接入 `verify_report()`，失败仍走 Repair → 仍失败则 safe_mode，不输出矛盾报告。
+
+同时修复 Windows GBK 控制台打印 `mm²` 触发 `UnicodeEncodeError` 的问题：
+CLI 启动时把 stdout/stderr 配成 UTF-8 + `errors="replace"`，文件仍始终 UTF-8。
+
+### 验证
+
+- `pytest`：**327 passed, 2 skipped**（15.71 s）；
+- `ruff check src tests scripts`：通过；
+- 真实 4bit 单例 `syn-abn-001`：`completed`、4 步、6.7 s，Verifier 已包含
+  `claim_grounding`；报告仍可能写“脑肿瘤/手术”等条件性建议，属于 Reporter 能力限制；
+- 本轮没有调用 API，hybrid 指标不变。
+
+### 已知限制
+
+- 只校验能由 ROI 统计证明的断言（高密度/出血/数值归属）；肿瘤、梗死、水肿等
+  没有对应测量工具，仍无法做 claim 级证明；
+- 规则是保守拦截，可能把“低密度但临床怀疑出血”这类复杂表述降级为 safe_mode；
+- 真正的医院系统仍需要医生复核、结构化证据和 claim 级 judge。
+
 ## 0.7.2 — 报告输出卫生
 
 hybrid 20 例暴露了 2B Reporter 把提示词/工具事实抄进报告的问题：报告里出现

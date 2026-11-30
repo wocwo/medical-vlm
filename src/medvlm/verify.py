@@ -28,6 +28,8 @@ NUMERIC_RE = re.compile(
 CITATION_RE = re.compile(r"\[(\d+)\]")
 HIGH_TERMS = ("高密度", "出血", "血肿")
 NEGATIONS = ("未见", "未见明显", "未发现", "无", "没有", "不存在", "排除", "不支持", "阴性")
+ROI_ID_RE = re.compile(r"\br\d+c\d+\b")
+CLAIM_SPLIT_RE = re.compile(r"[。！？\n；;]")
 RED_FLAG_ACTIONS = ("急诊", "立即", "就医", "紧急", "危险")
 REQUIRED_SECTIONS = ("影像所见", "鉴别诊断", "建议")
 
@@ -209,6 +211,49 @@ def check_findings(text: str, facts: Iterable[RoiStat]) -> CheckResult:
     if details:
         return CheckResult("finding_grounding", "fail", "S1", details)
     return CheckResult("finding_grounding", "pass", "S1", ["阳性/阴性所见与 ROI 一致"])
+
+
+def check_claim_grounding(text: str, facts: Iterable[RoiStat]) -> CheckResult:
+    """逐句检查“高密度/出血”类断言是否与该句引用的 ROI/数值一致。
+
+    阶段 0 的 ``check_numeric`` 只要求数值能在任意 ROI 找到，``check_findings``
+    只要求全图存在高密度；两者都允许“把远处 80 HU 的数值配到低密度描述上”。
+    这里补的是 claim 级约束：
+
+    * 句子说“低密度/出血”或“高密度”但 HU 全部 < 60，判为自相矛盾；
+    * 句子同时写了 ROI id 和 HU 数值时，数值必须来自这个 ROI；
+    * 否定的句子（“未见高密度”）不参与阳性断言检查。
+
+    只处理能由 ROI 统计验证的断言；病灶性质、鉴别诊断仍留给规则/人工。
+    """
+
+    facts = list(facts)
+    details: list[str] = []
+    for raw_sentence in CLAIM_SPLIT_RE.split(text or ""):
+        sentence = raw_sentence.strip()
+        if not sentence or not _positive_high_density(sentence):
+            continue
+
+        hu_claims = [claim for claim in extract_numeric_claims(sentence) if claim.unit.lower() == "hu"]
+        if "低密度" in sentence or (hu_claims and all(claim.high < 60.0 for claim in hu_claims)):
+            details.append(f"低密度/低 HU 描述却称高密度或出血: {sentence[:80]}")
+            continue
+
+        roi_ids = set(ROI_ID_RE.findall(sentence))
+        if len(roi_ids) != 1 or not hu_claims:
+            continue
+        roi_id = next(iter(roi_ids))
+        fact = next((item for item in facts if item.roi_id == roi_id), None)
+        if fact is None:
+            details.append(f"引用了不存在的 ROI {roi_id}: {sentence[:80]}")
+            continue
+        unsupported = [claim.text for claim in hu_claims if not _claim_supported(claim, [fact])]
+        if unsupported:
+            details.append(f"{roi_id} 的数值不匹配: {'、'.join(unsupported)}")
+
+    if details:
+        return CheckResult("claim_grounding", "fail", "S1", details)
+    return CheckResult("claim_grounding", "pass", "S1", ["高密度断言与 ROI 数值一致"])
 
 
 def _positive_high_density(text: str) -> bool:
@@ -399,6 +444,7 @@ def verify_report(
     checks = [
         check_numeric(report, facts),
         check_findings(report, facts),
+        check_claim_grounding(report, facts),
         check_citations(report, retrieved_count),
         check_forbidden(report),
         check_structure(report),
