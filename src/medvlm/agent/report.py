@@ -6,6 +6,7 @@ M1 不让模型“边看边编”，而是先把事实收齐，再一次性生�
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from medvlm.agent.state import AgentContext
@@ -28,7 +29,7 @@ PROMPT_HEADER = """你是一名严谨的医学影像辅助分析助手。请只�
 4. 不要给出确定性诊断、药物剂量或替代就医的建议。
 5. 工具事实与参考资料冲突时，以工具事实为准，并说明分歧。
 6. 只有 max_hu ≥ 60 的 ROI 才可以写「高密度」；均值 30-40 HU 的 ROI 只写数值，不要称高密度。
-7. 不要逐条复述 9 个 ROI；最多写 3 条最重要的所见（最高值或异常 ROI）。
+7. 不要逐条复述所有 ROI；最多写 3 条最重要的所见（最高值或异常 ROI）。
 8. 有纵向对比时只写变化方向（增大/缩小/稳定），不要复述具体差值；本次数值仍可引用。"""
 
 
@@ -82,7 +83,7 @@ def compose_report(
         top_p=ctx.settings.model.top_p,
         do_sample=ctx.settings.model.do_sample,
     )
-    text = _with_footer(raw, ctx.settings, red_flags)
+    text = _with_footer(sanitize_report(raw), ctx.settings, red_flags)
 
     verification = verify_report(
         text,
@@ -105,7 +106,7 @@ def compose_report(
                 modality=ctx.modality,
                 has_prior=has_prior,
             )
-            text = repaired.text
+            text = sanitize_report(repaired.text)
     if not verification.passed:
         text = build_safe_report(
             rois,
@@ -150,24 +151,21 @@ def _build_prompt(
     reason: str,
 ) -> str:
     fact_lines = ["【工具事实】"]
-    quality = facts.get("quality")
-    if quality is not None:
-        fact_lines.append(f"- 质量：{quality.summary}")
     fact_lines.append(f"- 测量：{measure.summary}")
     rois = list(measure.data.get("rois", []))
     if rois:
         # 只给最高的 3 个 ROI。把 9 个 ROI 全塞进提示词时，2B 模型会机械复述，
         # 既挤掉鉴别诊断，也让报告读起来像测量表。
         top_rois = sorted(rois, key=lambda item: float(item.get("max_hu") or 0.0), reverse=True)[:3]
-        fact_lines.append(f"  - 共 {len(rois)} 个 ROI，这里只列最高的 {len(top_rois)} 个；不要逐条复述。")
         for roi in top_rois:
             fact_lines.append(
                 f"  - {roi.get('roi')}: 均值 {roi.get('mean_hu')} HU，"
                 f"P95 {roi.get('p95_hu')} HU，最大值 {roi.get('max_hu')} HU，"
                 f"高密度面积 {roi.get('high_area_mm2')} mm²"
             )
-    if red_flags is not None:
-        fact_lines.append(f"- 安全：{red_flags.summary}")
+    flags = red_flags.data.get("flags", []) if red_flags is not None else []
+    if flags:
+        fact_lines.append(f"- 危险信号：{'、'.join(flags)}")
     comparison = facts.get("comparison")
     if comparison is not None:
         fact_lines.append(f"- 纵向对比：{comparison.summary}")
@@ -201,6 +199,46 @@ def _build_prompt(
             "请按「影像所见 / 鉴别诊断 / 建议」三段式回答。",
         ]
     )
+
+
+_META_LINE_PATTERNS = (
+    re.compile(r"^[-*]?\s*质量[:：]"),
+    re.compile(r"^[-*]?\s*安全[:：]"),
+    re.compile(r"^[-*]?\s*共\s*\d+\s*个\s*ROI[，,].*(?:只列|不要逐条复述)"),
+    re.compile(r"^[-*]?\s*r\d+c\d+[:：]\s*(?:均值|CT|最大值|P95)"),
+    re.compile(r"^【工具事实】\s*$"),
+)
+
+
+def sanitize_report(text: str) -> str:
+    """去掉模型从提示词/工具事实里抄回来的过程性文字。
+
+    2B 模型会把“共 9 个 ROI，只列最高 3 个”“质量：ok”“安全：未发现危险信号”
+    甚至 ``【工具事实】`` 原样写进报告。这些不是影像所见，不能出现在最终报告里。
+    """
+
+    kept: list[str] = []
+    in_tool_facts = False
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("【工具事实】"):
+            in_tool_facts = True
+            continue
+        if in_tool_facts:
+            if not stripped:
+                in_tool_facts = False
+                continue
+            if stripped.startswith("【"):
+                in_tool_facts = False
+            else:
+                continue
+        if any(pattern.search(stripped) for pattern in _META_LINE_PATTERNS):
+            continue
+        kept.append(line.rstrip())
+
+    cleaned = "\n".join(kept)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned
 
 
 def _with_footer(text: str, settings: Settings, red_flags: Fact | None) -> str:

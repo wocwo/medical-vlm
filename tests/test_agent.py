@@ -15,7 +15,7 @@ from PIL import Image
 from medvlm.agent import AgentRuntime, RulePlanner, ScriptedPlanner, parse_script
 from medvlm.agent.budget import Budget, BudgetExceeded
 from medvlm.agent.registry import ToolRegistry, ToolSpec
-from medvlm.agent.report import _build_prompt
+from medvlm.agent.report import _build_prompt, sanitize_report
 from medvlm.agent.state import AgentContext, AgentState
 from medvlm.agent.tools import (
     build_default_registry,
@@ -437,10 +437,39 @@ def test_build_prompt_lists_only_top_three_rois(settings: Settings, synthetic_im
     )
     prompt = _build_prompt(make_ctx(settings, synthetic_image), {"measure": measure}, measure, None, None, "")
 
-    assert "共 9 个 ROI，这里只列最高的 3 个" in prompt
+    assert "不要逐条复述所有 ROI" in prompt
     assert prompt.count("  - r") == 3
     assert "r8" in prompt
     assert "r0" not in prompt
+
+
+def test_sanitize_report_removes_prompt_leakage():
+    raw = """【影像所见】
+- 质量：ok（未发现明显质量问题）。
+- 安全：未在题干中发现危险信号词。
+- 共 9 个 ROI，这里只列最高的 3 个；不要逐条复述。
+- r2c2: 均值 30.0 HU，P95 40.0 HU，最大值 48.0 HU。
+- 左侧基底节区可见高密度灶，最大 80.0 HU。
+
+【工具事实】
+- r2c2: 均值 30。
+
+【建议】
+- 请结合临床复核。"""
+    cleaned = sanitize_report(raw)
+
+    assert "质量：ok" not in cleaned
+    assert "安全：未在题干" not in cleaned
+    assert "不要逐条复述" not in cleaned
+    assert "【工具事实】" not in cleaned
+    assert "r2c2: 均值" not in cleaned
+    assert "左侧基底节区可见高密度灶" in cleaned
+    assert "请结合临床复核" in cleaned
+
+
+def test_sanitize_report_keeps_clinical_text_without_meta():
+    text = "【影像所见】\n- 高密度灶，最大 80 HU。\n\n【建议】\n- 请结合临床复核。"
+    assert sanitize_report(text) == text
 
 
 def test_runtime_random_scripts_always_terminate(settings: Settings, synthetic_image: Image.Image):
