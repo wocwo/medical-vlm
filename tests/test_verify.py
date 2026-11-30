@@ -115,6 +115,24 @@ def test_claim_grounding_allows_perihematomal_edema_in_acute_ich():
     assert check_claim_grounding(text, HIGH_FACTS).status == "pass"
 
 
+def test_claim_grounding_ignores_general_knowledge_low_density():
+    # 鉴别诊断里的“胶质瘤多呈低密度”不是对当前图像的断言。
+    text = "胶质瘤：根据 CT 值和高密度面积，胶质瘤多呈低密度或等密度，边界不清。"
+    assert check_claim_grounding(text, HIGH_FACTS).status == "pass"
+
+
+def test_claim_grounding_ignores_temporal_general_knowledge():
+    # “慢性期液化形成低密度囊腔”是病程背景，不是当前病灶描述。
+    text = "慢性期（2 周以后）：血肿液化形成低密度囊腔，边缘可有含铁血黄素沉积。"
+    assert check_claim_grounding(text, HIGH_FACTS).status == "pass"
+
+
+def test_claim_grounding_ignores_general_knowledge_with_numeric_range():
+    # 带数值区间的背景知识（脑梗死 CT < 50 HU）也不是当前图像断言。
+    text = "脑梗死通常表现为低密度影，CT 值低于 50 HU。"
+    assert check_claim_grounding(text, HIGH_FACTS).status == "pass"
+
+
 def test_forbidden_phrases_block_diagnosis_and_dose():
     assert check_forbidden("确诊脑出血，口服 10 mg").status == "fail"
     assert check_forbidden("建议复查，请结合临床").status == "pass"

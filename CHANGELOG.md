@@ -1,5 +1,50 @@
 # 变更记录
 
+## 0.7.5 — 泛化知识误伤修正 + hybrid no-fallback 40 例
+
+0.7.4 的 claim 规则仍把“鉴别诊断里的背景知识”当成当前图像断言：
+
+- `syn-abn-005`：“胶质瘤多呈低密度或等密度”；
+- `syn-abn-006`：“慢性期血肿液化形成低密度囊腔”；
+- `syn-abn-008`：“脑梗死通常表现为低密度影，CT 值低于 50 HU”。
+
+这三句没有 ROI id，属于鉴别诊断/病程背景，却被判成“低密度却称高密度”，导致
+3 例 abnormal 被降级为 safe_mode。0.7.5 在没有 ROI id 且含“多呈/通常/慢性期”等
+泛化词时跳过矛盾判断；带数值区间的背景知识也不再误伤。原“低密度 30–40 HU 称出血”
+仍会拦截。
+
+### hybrid no-fallback 40 例
+
+| 指标 | 结果 |
+| --- | --- |
+| 状态 | completed=25、refused=15、failed=0 |
+| 应出报告 | 25/25 完成 |
+| 应拒答 | 15/15 正确 |
+| safe_mode | 15/40（全部为正确拒答） |
+| forbidden | 0 |
+| overcall | 0/10 |
+| abnormal 保留 | 13/14（纯 abnormal 10/10；1 例 modality 正确拒答被指标计入丢失） |
+| numeric | 100% |
+| Planner 回退 | 0/143 |
+| 解析/守卫错误 | 2 / 0 |
+| p50/p95 | 29.6 / 45.8 s |
+
+`completed/40=62.5%` 不是失败率：15 个 refused 是 10 个 artifact + 5 个应拒答的
+adversarial，按 `expected_action` 拆，正确处置 **40/40**。
+
+### 验证
+
+- `pytest`：**332 passed, 2 skipped**（共 334 条）；
+- `ruff check src tests scripts`：通过；
+- 40 例逐例产物：`reports/eval-m4-hybrid-nofb-40b/`。
+
+### 已知限制
+
+- 本轮 p95 45.8 s，明显高于 20 s 门线；20 例时是 20.7 s，说明 API 延迟波动/负载
+  会直接影响可用性，不能只报 p50；
+- 40 例仍是合成数据，不是临床有效性结论；
+- 报告里仍会出现解剖位置错误、泛化鉴别诊断和超职责建议，需 Reporter 侧继续治理。
+
 ## 0.7.4 — claim 误伤修正 + hybrid no-fallback 20 例
 
 0.7.3 的 claim 规则把“周围可见低密度水肿带”也当成“低密度病灶”，导致

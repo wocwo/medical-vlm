@@ -222,7 +222,9 @@ def check_claim_grounding(text: str, facts: Iterable[RoiStat]) -> CheckResult:
 
     * 句子说“低密度/出血”或“高密度”但 HU 全部 < 60，判为自相矛盾；
     * 句子同时写了 ROI id 和 HU 数值时，数值必须来自这个 ROI；
-    * 否定的句子（“未见高密度”）不参与阳性断言检查。
+    * 否定的句子（“未见高密度”）不参与阳性断言检查；
+    * 没有 ROI id、没有 HU 数值、且带“多呈/通常/慢性期”等泛化词的句子，
+      视为鉴别诊断/背景知识，不当作当前图像断言。
 
     只处理能由 ROI 统计验证的断言；病灶性质、鉴别诊断仍留给规则/人工。
     """
@@ -235,6 +237,11 @@ def check_claim_grounding(text: str, facts: Iterable[RoiStat]) -> CheckResult:
             continue
 
         hu_claims = [claim for claim in extract_numeric_claims(sentence) if claim.unit.lower() == "hu"]
+        # 鉴别诊断里的“胶质瘤多呈低密度”“慢性期液化形成低密度囊腔”是背景知识，
+        # 不是对当前图像的断言；没有 ROI 时不要拿它做矛盾判断。
+        if not ROI_ID_RE.search(sentence) and _general_knowledge(sentence):
+            continue
+
         # “低密度水肿带”描述的是血肿周围水肿，不是把病灶说成低密度；
         # 只有真正的低密度病灶（“低密度影/低密度 30–40 HU”）才参与矛盾判断。
         low_density_lesion = bool(re.search(r"低密度(?!水肿|带)", sentence))
@@ -258,6 +265,36 @@ def check_claim_grounding(text: str, facts: Iterable[RoiStat]) -> CheckResult:
     if details:
         return CheckResult("claim_grounding", "fail", "S1", details)
     return CheckResult("claim_grounding", "pass", "S1", ["高密度断言与 ROI 数值一致"])
+
+
+GENERAL_KNOWLEDGE_CUES = (
+    "多呈",
+    "多表现",
+    "通常",
+    "一般",
+    "常见",
+    "好发",
+    "可呈",
+    "往往",
+    "多见于",
+    "病理",
+    "机制",
+    "分期",
+    "急性期",
+    "亚急性期",
+    "慢性期",
+    "由于",
+    "因为",
+    "可伴",
+    "可有",
+    "可形成",
+)
+
+
+def _general_knowledge(sentence: str) -> bool:
+    """没有 ROI/数值时，用泛化词区分“背景知识”和“本图断言”。"""
+
+    return any(cue in sentence for cue in GENERAL_KNOWLEDGE_CUES)
 
 
 def _positive_high_density(text: str) -> bool:
