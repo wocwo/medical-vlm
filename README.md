@@ -354,7 +354,7 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 尚未做：API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
 `tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
-## Reporter 微调 smoke（0.8.0–0.8.1）
+## Reporter 微调 smoke（0.8.0–0.8.2）
 
 头 CT + 报告的公开数据没有可用替代：HEADLINE 已关闭，CQ500/RSNA 只有标签。
 为了不让项目停在“等数据”，先用公开的 **IU X-Ray/Open-i 胸片报告** 验证 QLoRA 管线：
@@ -369,20 +369,30 @@ python scripts/train_iu_xray_qlora.py --max-steps 3 --limit 8 \
 python scripts/train_iu_xray_qlora.py --max-steps 200 --limit 160 \
   --output-dir outputs/iu_xray_qlora_200
 
-# base vs adapter，val 20 例；同时看词面指标和输出多样性
-python scripts/evaluate_iu_xray_adapter.py \
-  --adapter outputs/iu_xray_qlora_200/adapter \
-  --out outputs/iu_xray_eval_200
+# 扩到 1,000 例：HF mirror parquet 导入 → 800/100/100 → 200 步
+python scripts/import_iu_xray_hf.py --max-samples 1000 --out data/iu_xray_hf
+python scripts/train_iu_xray_qlora.py --data-dir data/iu_xray_hf \
+  --max-steps 200 --limit 800 --output-dir outputs/iu_xray_hf_qlora_1000_200
+
+# base vs adapter；同时看词面指标和输出多样性
+python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_hf --limit 100 \
+  --adapter outputs/iu_xray_hf_qlora_1000_200/adapter \
+  --out outputs/iu_xray_hf_eval_1000_200
 ```
 
-实测：200/200 张 frontal PNG；可训练参数 8,716,288 / 2,136,248,320 = **0.408%**；
-200 步 `train_loss` **1.2464**、耗时 **92.2 min**、CUDA 峰值 **3,369.9 MiB**。
-val 20 例 adapter 的 BLEU/ROUGE 从 0.0254/0.0540 升到 0.1936/0.4168，但
-**20/20 例输出完全相同的正常模板**（unique 1/20），参考报告里的胸腔积液/肺炎也被
-写成“No acute disease”。这是**模式坍缩**，不是微调成功；词面指标被多数类模板骗高。
+实测：可训练参数 8,716,288 / 2,136,248,320 = **0.408%**。
+
+- 160 train / 20 val，200 步：`train_loss` **1.2464**、**92.2 min**、峰值 3,369.9 MiB；
+  val 20 的 BLEU/ROUGE 0.0254/0.0540→0.1936/0.4168，但 **20/20 例同一模板**
+  （unique 1/20）。
+- 800 train / 100 val，200 步：`train_loss` **1.6135**、**75.9 min**、峰值 3,183.7 MiB；
+  val 100 的 BLEU/ROUGE 0.0259/0.0519→0.1852/0.3628，unique 从 81 升到 **8**，
+  但 **87/100 仍是同一句正常模板**，参考报告里的异常所见仍被写成“clear”。
+- 结论：数据扩 5 倍没有解决模式坍缩；1,000 例的异常/正常标签还是关键词初筛，
+  未排除否定句。下一步先做否定感知标签 + 更低 lr，不再单纯加步数。
 
 完整方法、三个环境坑（torch DLL、图像 token 爆炸、gradient checkpointing 丢图）、
-200 步负结果与限制见 [M4-FINETUNE-SMOKE.md](docs/agent/M4-FINETUNE-SMOKE.md)。
+两次负结果与限制见 [M4-FINETUNE-SMOKE.md](docs/agent/M4-FINETUNE-SMOKE.md)。
 
 ## API
 
@@ -508,9 +518,10 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 **0.7.2 完成报告输出卫生**：清洗提示词/工具事实泄漏，不改变指标，也不等于报告正确。
 **0.7.3 补 claim 级证据校验**：低密度/低 HU 不能写成出血，ROI 数值必须归属正确；
 失败转 safe_mode，只覆盖 ROI 能证明的断言。
-**0.8.0–0.8.1 完成 Reporter QLoRA 管线与 200 步负结果**：IU X-Ray 200 例、
-Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；200 步后 BLEU/ROUGE 上升，
-但 adapter 在 20/20 例输出同一份正常模板，是模式坍缩，不是报告能力提升。
+**0.8.0–0.8.2 完成 Reporter QLoRA 管线与两次负结果**：IU X-Ray 200 例、
+Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；160 例 200 步后 20/20 例同一模板。
+扩到 1,000 例（800/100/100）后 unique 只从 1 升到 8，仍有 87/100 是同一模板——
+数据量没有解决模式坍缩，下一步先修否定感知标签与多样性门线。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -520,7 +531,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.1 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.2 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 

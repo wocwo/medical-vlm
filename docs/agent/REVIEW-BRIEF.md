@@ -32,8 +32,8 @@
 **技术栈**：Python 3.10-3.12、Pydantic v2、FastAPI、NumPy/Pillow；运行时模型为本地
 Qwen2-VL-2B-Instruct，4-bit 量化后在 4 GB 笔记本显存上 1.42-1.69 GB 峰值运行；
 微调实验用 Qwen3-VL-2B-Instruct。338 个测试全绿，纯 CPU 可跑（mock 后端）。
-200 步 IU X-Ray QLoRA 的结论是负结果：BLEU/ROUGE 上升，但 adapter 20/20 例输出
-同一份正常模板，判为模式坍缩，不作为报告能力证据。
+两次 IU X-Ray QLoRA 都是负结果：160 例时 adapter 20/20 输出同一模板；扩到 1,000 例
+后 unique 只从 1 升到 8，87/100 仍是同一句正常模板。判为模式坍缩，不作为报告能力证据。
 
 **它已经解决的真问题**（这是本项目唯一有价值的部分，请重点审这一段）：
 
@@ -216,8 +216,8 @@ CaseState(case_id, image_ref, question, phase, facts, tool_results,
 - CPU/GPU 双后端、4-bit 量化实测数据、离线部署脚本、doctor 体检；
 - 338 个测试（含 M2 workflow 25 条、M3 runtime benchmark 10 条、LLM Planner/动作掩码 25 条、
   M4 部署与适配器 16 条、claim 级校验 9 条、IU X-Ray 数据管线 6 条）与 CI（3 个 Python 版本）；
-- IU X-Ray 200 例 QLoRA smoke：Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、
-  adapter 可加载；只证明训练管线，不是报告质量结论。
+- IU X-Ray QLoRA 管线：Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.2–3.3 GB、
+  adapter 可加载；160 例与 1,000 例两组负结果都证明会模式坍缩，不是报告质量结论。
 
 ---
 

@@ -39,6 +39,7 @@ data/cache/*
 data/index/
 data/workflow/
 data/iu_xray/
+data/iu_xray_hf/
 reports/
 
 # 训练输出

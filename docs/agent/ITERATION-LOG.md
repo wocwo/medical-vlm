@@ -33,6 +33,7 @@
 | 泛化知识误伤 + 40 例 | 2026-12-01 | 0.7.5 | 鉴别诊断“脑梗死通常低密度”被当成当前病灶 | 无 ROI 泛化句跳过 + hybrid no-fallback 40 例 | 332 tests；40/40 正确处置；p95 45.8 s 超门线 | 规则要区分“背景知识”和“当前断言” |
 | 微调 smoke | 2026-12-01 | 0.8.0 | HEADLINE 关闭，没有头 CT + 报告公开数据 | IU X-Ray 200 例 + Qwen3-VL-2B 4bit QLoRA | 338 tests；3 步 loss 2.41；峰值 3.3 GB；adapter 可加载 | 先证明管线，不冒充医学能力 |
 | 200 步微调 | 2026-12-01 | 0.8.1 | 3 步不能回答“多跑会不会变好” | 200 步 + base/adapter val 20 + 输出多样性 | loss 1.2464；BLEU/ROUGE 上升；adapter **20/20 同一模板** | 模式坍缩，负结果 |
+| 1,000 例微调 | 2026-12-01 | 0.8.2 | 160 例太少，正常模板占多数 | HF 镜像 1,000 例 800/100/100 + 200 步 | loss 1.6135；unique 1→8；**87/100 同一模板** | 加数据没解决坍缩，标签仍脏 |
 
 ---
 
@@ -803,12 +804,15 @@ quality 成功
 | hybrid 40 nofb 正确处置 | 40/40 | 25 完成 + 15 正确拒答 |
 | hybrid 40 nofb abnormal | 13/14 | 纯 abnormal 10/10 |
 | hybrid 40 nofb p50/p95 | 29606/45751 ms | p95 超 20 s 门线 |
+| 1,000 例 QLoRA unique | base 81 / adapter **8** | val 100 |
+| 1,000 例 QLoRA dominant | 0.13 → **0.87** | 87/100 同一模板 |
+| 1,000 例 QLoRA loss | **1.6135** | 200 步，800 train |
 
 ### 16.2 工程
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.8.1） | **338 passed, 2 skipped** |
+| 全量测试（0.8.2） | **338 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
@@ -823,7 +827,9 @@ quality 成功
 | 4bit 显存 | 1.42 GB |
 | IU X-Ray 200 步 | loss 1.2464；92.2 min；峰值 3,369.9 MiB |
 | val 20 输出多样性 | base 18/20；adapter **1/20**（dominant 1.00） |
-| 当前版本 | 0.8.1 |
+| IU X-Ray 1,000 例 200 步 | loss 1.6135；75.9 min；峰值 3,183.7 MiB |
+| val 100 输出多样性 | base 81；adapter **8**（dominant 0.87） |
+| 当前版本 | 0.8.2 |
 
 ### 16.3 证据在哪
 
@@ -854,6 +860,8 @@ quality 成功
 - 不能把 no-fallback 的 95% safe_mode 当安全收益：失败病例也套安全模板。
 - 不能说“200 步微调有效”：BLEU/ROUGE 上升，但 adapter 20/20 例输出同一份正常模板；
   这是模式坍缩，必须同时看输出多样性。
+- 不能说“数据扩到 1,000 就能解决坍缩”：unique 只从 1 升到 8，87/100 仍是同一模板；
+  而且 1,000 例的异常/正常标签是关键词初筛，未排除否定句。
 
 ---
 
@@ -894,10 +902,10 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.8.1（IU X-Ray 200 步 QLoRA 负结果）
-- 最后代码提交：0.8.1 待提交；上一版 0.8.0 `f6a87f6`
+- 版本：0.8.2（IU X-Ray 1,000 例 QLoRA 仍模式坍缩）
+- 最后代码提交：0.8.2 待提交；上一版 0.8.1 `98d3854`
 - 测试：338 passed, 2 skipped
-- 下一步候选：微调先加输出多样性/异常病例门线；API 延迟/成本；
+- 下一步候选：否定感知标签 + 输出多样性门线；API 延迟/成本；
   Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
 
 ---
@@ -1508,3 +1516,81 @@ No acute disease.
 > 200 步后 BLEU 从 0.025 升到 0.194、ROUGE 从 0.054 升到 0.417，但 20 个验证例
 > 输出完全相同，连胸腔积液病例都写“正常”。所以我把它判为模式坍缩，而不是微调
 > 成功；之后先加输出多样性门线，再谈步数和 lr。
+
+---
+
+## 28. 2026-12-01 / 0.8.2 / 1,000 例 QLoRA：数据多了 5 倍，仍然坍缩
+
+### 问题（现状证据）
+
+0.8.1 的 200 步只用了 160 个训练 study，20/20 例输出同一模板。最直接的质疑是：
+**是不是数据太少？** 当时 IU X-Ray 实际有 3,851 份报告 / 7,466 张图，只是脚本写了
+`--max-samples 200`。所以先扩到 1,000 例，保持 200 步、同一模型、同一 LoRA 配置，
+只改变数据量，做一次对照。
+
+### 尝试
+
+- Kaggle 单文件下载到 620 张后持续 `HTTP 429`；24 workers “成功 209、失败 380”，
+  加 30/60/90/120 s 退避仍被限流，放弃。
+- 改用 HuggingFace 镜像 `Shrey-1329/cxiu_hf_dataset` 的 parquet：
+  2,020 行，字段 `image` + `text`；图片 512×624，文本是英文 findings（无 impression）。
+- 关键词粗分：阳性 1,803、正常 217；抽 **783 阳性 + 217 正常**，切分 800/100/100。
+- 200 步 = 1 epoch（800 train），Qwen3-VL-2B 4bit、LoRA r=8、lr 1e-4、batch 1、
+  梯度累积 4；评估 base（`disable_adapter()`）vs adapter，val 100。
+
+命令：
+
+```powershell
+python scripts/import_iu_xray_hf.py --max-samples 1000 --out data/iu_xray_hf
+python scripts/train_iu_xray_qlora.py --data-dir data/iu_xray_hf `
+  --max-steps 200 --limit 800 --output-dir outputs/iu_xray_hf_qlora_1000_200
+python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_hf --limit 100 `
+  --adapter outputs/iu_xray_hf_qlora_1000_200/adapter `
+  --out outputs/iu_xray_hf_eval_1000_200
+```
+
+### 结果（可复现）
+
+| 项 | 结果 |
+| --- | ---: |
+| train / val / test | 800 / 100 / 100 |
+| steps | 200（1 epoch） |
+| train_loss | **1.6135** |
+| 训练耗时 | **4,552.9 s（75.9 min）** |
+| CUDA 峰值 | **3,183.7 MiB** |
+| adapter | 34,922,600 bytes（约 33.3 MiB） |
+| val 100 BLEU | base 0.0259 / adapter 0.1852 |
+| val 100 ROUGE-L | base 0.0519 / adapter 0.3628 |
+| val 100 anatomy recall | base 0.0600 / adapter 0.8917 |
+| val 100 entity recall | base 0.4267 / adapter 0.7222 |
+| val 100 unique outputs | base 81 / adapter **8** |
+| dominant share | base 0.13 / adapter **0.87** |
+
+87/100 输出同一句：
+
+```text
+the heart and lungs have   in the interval both lungs are clear and expanded
+heart and mediastinum normal
+```
+
+抽查 35 例参考含阳性词的病例，adapter 仍全部输出正常模板；8 种输出全是
+“正常/无积液/肺清晰”的变体。
+
+### 取舍
+
+- **判定仍为负结果**：数据扩 5 倍只把 unique 从 1 提到 8，dominant 从 1.00 降到
+  0.87；不能再说“数据不够”。
+- **但这次对照不干净**：1,000 例的“异常”只是关键词初筛，没有排除
+  “no pleural effusion / no opacity” 这类否定句；很多所谓阳性实际是正常报告。
+  所以下一轮必须先做否定感知标签，再做 783/217 的分层。
+- **不再加步数**：160 例和 1,000 例都在 200 步坍缩；下一步先修标签 + 降 lr（2e-5）
+  + 加“输出多样性/异常病例”门线，而不是继续 500/1,000 步。
+- **保留 HF mirror 路径**：Kaggle 429 时它能救急；但字段缺 uid/impression，
+  文本被小写化，只能作为管线验证数据，不能冒充原始 IU X-Ray 报告质量。
+
+### 面试一句
+
+> 我把 160 例扩到 1,000 例，保持 200 步和同一套 LoRA，结果 unique 只从 1 升到 8，
+> 87/100 还是同一句“心肺正常”。所以问题不是数据量，至少不只是数据量；更可能是
+> 标签把否定句当阳性、正常模板占多数，以及 2B 在 200 步内学成了多数类。下一步
+> 我先修标签和多样性门线，不再盲目加步数。

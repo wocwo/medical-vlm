@@ -1,4 +1,4 @@
-# IU X-Ray 单卡 QLoRA smoke（0.8.0–0.8.1）
+# IU X-Ray 单卡 QLoRA smoke（0.8.0–0.8.2）
 
 > 目的：证明“公开胸片 + 报告 → Qwen3-VL-2B 4bit QLoRA → 可加载 adapter”的
 > 数据与训练管线能跑通。**不是**医学质量实验，不能拿 3 步或 200 步 loss 说模型学会了写报告。
@@ -49,6 +49,20 @@ python scripts/prepare_iu_xray.py --max-samples 200 --download-images --workers 
   是**单文件 ZIP**，不是裸 PNG，代码里先解 ZIP 再校验 PNG 头。
 - 实测：200/200 张图片下载完成，`data/iu_xray/manifest.json` 的
   `missing_images=0`；数据目录已在 `.gitignore`，不提交图片。
+
+### 2.1 1,000 例：Kaggle 429 后的 HF mirror fallback
+
+单文件端点在小批量可用，但连续请求约 600 次后开始返回 `HTTP 429`；24 并发只完成
+209 张、380 张失败。为了不在下载上继续耗时间，改用 HuggingFace 镜像
+`Shrey-1329/cxiu_hf_dataset` 的 parquet（2,020 行，约 370 MB）：
+
+- 图片是 512×624 PNG，报告是 `text` 字段的英文 findings；**没有 impression**；
+- 2,020 行中异常 1,803、正常 217；按 1,000 例抽 **783 异常 + 217 正常**，
+  避免正常模板占多数；
+- 切分 **800 train / 100 val / 100 test**，按 study 级随机种子 42；
+- 导入脚本：`scripts/import_iu_xray_hf.py`；输出 `data/iu_xray_hf`；
+- 这不是 Kaggle 全量镜像：没有 `uid`、没有 impression、文本被小写化，不能把它
+  和原始 IU X-Ray 的 3,851 份报告混为一谈；实验结论只针对这份 1,000 例子集。
 
 ## 3. 训练配置
 
@@ -152,6 +166,56 @@ No acute disease.
 200 步足以让 2B 在 160 个小样本上坍缩到多数类；必须把“输出多样性 + 异常病例”
 作为微调门线，词面指标只能辅助。
 
+### 4.2 1,000 例、200 步：多样性从 1 升到 8，但仍坍缩
+
+命令：
+
+```powershell
+python scripts/train_iu_xray_qlora.py --data-dir data/iu_xray_hf \
+  --max-steps 200 --limit 800 \
+  --output-dir outputs/iu_xray_hf_qlora_1000_200
+python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_hf \
+  --limit 100 --adapter outputs/iu_xray_hf_qlora_1000_200/adapter \
+  --out outputs/iu_xray_hf_eval_1000_200
+```
+
+| 项 | 结果 |
+| --- | ---: |
+| 数据 | 1,000 例（800 train / 100 val / 100 test） |
+| steps / epoch | 200 / 1.0 |
+| train_loss | **1.6135** |
+| 耗时 | **4,552.9 s（75.9 min）**，约 22.8 s/step |
+| CUDA 峰值 | **3,183.7 MiB** |
+| val 100 unique | base 81 / adapter **8** |
+| dominant output share | base 0.13 / adapter **0.87** |
+
+val 100 词面指标：
+
+| 指标 | base | adapter |
+| --- | ---: | ---: |
+| BLEU | 0.0259 | 0.1852 |
+| ROUGE-L | 0.0519 | 0.3628 |
+| anatomy recall | 0.0600 | 0.8917 |
+| findings recall | 0.2800 | 0.3350 |
+| disease recall | 0.9400 | 0.9400 |
+| entity recall macro | 0.4267 | 0.7222 |
+| length ratio | 4.1654 | 0.7575 |
+
+但 adapter 仍有 **87/100** 例输出同一条：
+
+```text
+影像所见：
+the heart and lungs have   in the interval both lungs are clear and expanded heart and mediastinum normal
+```
+
+剩下 13 例也只有 7 种变体，全部是“正常/无积液/肺清晰”模板。抽查 35 例参考报告
+含阳性词（opacity、effusion、nodule 等）的病例，adapter 仍全部输出正常模板。
+数据扩 5 倍只把 unique 从 1 提到 8，没有恢复图文对应。
+
+此外，本次 1,000 例的“异常/正常”筛选是**关键词初筛**，没有排除
+“no pleural effusion”这类否定句，所以实际多数仍是正常报告；这会让模型更容易
+学到正常模板。下一轮必须先做否定感知的标签，再比较数据量/步数，否则仍是不公平实验。
+
 ## 5. 结论与边界
 
 **已经证明：**
@@ -163,16 +227,18 @@ No acute disease.
 
 **没有证明：**
 
-- 报告质量提升：200 步反而坍缩成单一正常模板，20/20 例完全相同；
+- 报告质量提升：160 例时 20/20 同一模板；1,000 例时 87/100 同一模板、只有 8 种；
 - 头 CT 能力（数据是胸片）；
 - 临床可用性（无医生盲评、无外部测试）；
-- 200 例全量训练效果（本次 160 train / 20 val，仍是小数据 smoke）。
+- “数据扩到 1,000 就能解决坍缩”（本次证明不能）；
+- 1,000 例的异常/正常标签质量（关键词初筛未排除否定句）。
 
 ## 6. 下一步
 
-1. **不要再单纯加步数**：200 步已经坍缩；先加“输出多样性 + 异常病例”门线，
-   再比较 50/100/200 步与更低 lr（2e-5）。
-2. 平衡训练集：正常/异常、长/短报告分层；当前多数类正常模板占优。
+1. **不要再单纯加步数**：160 例和 1,000 例都坍缩；先修“否定感知的异常标签 +
+   输出多样性门线”，再比较 50/100/200 步与更低 lr（2e-5）。
+2. 重新抽样：排除 “no pleural effusion / no opacity” 这类否定句后再分层；当前
+   1,000 例多数仍是正常报告，模型有充分理由学正常模板。
 3. 统一报告语言：中文 prompt + 英文报告会让模型混写；要么全英文，要么翻译对照。
 4. 加 `--resume`/seed/早停；4 GB 卡先固定 `max_length=1024`、图像 65k 像素。
 5. 如果修完仍坍缩，不要再加步数；优先换更强 Reporter 或 API Reporter。
@@ -181,6 +247,7 @@ No acute disease.
 ## 7. 面试一句话
 
 > 我没有停在“找数据”，而是先用公开的 IU X-Ray 把 QLoRA 管线跑通：4 GB 卡、
-> Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、adapter 可加载。200 步后
-> BLEU/ROUGE 上升，但 20/20 例输出同一份正常模板——这是一次模式坍缩负结果，
-> 也让我把“输出多样性”加进了微调门线。
+> Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.2–3.3 GB、adapter 可加载。
+> 160 例 200 步后 20/20 例输出同一份正常模板；扩到 1,000 例后 unique 只从
+> 1 升到 8，仍有 87/100 是同一模板。这是两次模式坍缩负结果，也让我把
+> “输出多样性 + 否定感知的异常标签”放进了微调门线。

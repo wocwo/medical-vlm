@@ -297,8 +297,8 @@ def download_images(
     samples: list[IuXraySample],
     *,
     workers: int = 4,
-    retries: int = 3,
-    timeout: float = 60.0,
+    retries: int = 5,
+    timeout: float = 90.0,
 ) -> tuple[int, int]:
     """Download missing PNGs from the public Kaggle mirror.
 
@@ -346,10 +346,15 @@ def download_images(
                 tmp.write_bytes(png)
                 os.replace(tmp, sample.image)
                 return True
+            except urllib.error.HTTPError as exc:
+                if attempt >= retries:
+                    raise RuntimeError(f"下载失败 {sample.image.name}: HTTP {exc.code}") from exc
+                # Kaggle starts returning 429 after a few hundred rapid requests.
+                time.sleep(30.0 * attempt if exc.code == 429 else 1.5 * attempt)
             except (urllib.error.URLError, TimeoutError, RuntimeError) as exc:
                 if attempt >= retries:
                     raise RuntimeError(f"下载失败 {sample.image.name}: {exc}") from exc
-                time.sleep(1.5 * attempt)
+                time.sleep(3.0 * attempt)
         return False
 
     failures = 0

@@ -1,7 +1,8 @@
 """Evaluate base vs LoRA adapter on the IU X-Ray validation split.
 
-This is deliberately small: 20 studies, greedy decoding, and lexical metrics
-(BLEU / ROUGE-L / entity recall).  It is a pipeline check, not a clinical
+This is deliberately small: greedy decoding and lexical metrics
+(BLEU / ROUGE-L / entity recall).  Use ``--limit`` to choose 20 for a smoke or
+100 for the 1,000-example run.  It is a pipeline check, not a clinical
 evaluation.
 """
 
