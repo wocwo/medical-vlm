@@ -37,6 +37,7 @@
 | 平衡 smoke | 2026-12-01 | 0.8.3 | 关键词把否定句算阳性 | 否定感知标签 + 英文 prompt + 160 例 80/80 平衡、50 步 | exact unique 16/16，但语义异常召回 **0/8** | 数据修对了，2B 仍学不会图文对应；不扩全量 |
 | API 草稿复核 | 2026-12-01 | 0.9.0 | API VLM 有幻觉，不能直接出报告 | `review.py` + `agent run --review` / `agent review`；草稿→医生 approve/reject | 359 tests；mock 与真实 Qwen 单例均跑通；报告仍只复述 ROI | 先把“人复核”做成不可绕过的工作流 |
 | 批量复核 | 2026-12-01 | 0.10.0 | 单例不能证明“可用工作流” | 20 例 P0 + SQLite 队列 + 审计事件 | 19/20 action 正确、0 failed、11 待复核；3 份异常草稿矛盾 | 技术链路可用，不等于医生愿意用 |
+| 校内 pilot 台 | 2026-12-02 | 0.11.0 | 只有 CLI，同学无法独立完成复核 | `/pilot` 队列 + 详情 + 改稿 + approve/reject；PILOT-SCHOOL 方案 | 379 tests；9 条 UI 测试；11 条待复核可点开 | 先做可用性 pilot，不冒充临床验证 |
 
 ---
 
@@ -1982,3 +1983,59 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 > 我不会说它是成熟生产系统；我会说它是一个边界清楚、可复现、可审计的 Agent
 > 原型，工程侧接近 pilot，临床证据和生产化仍是短板。下一步不是加功能，而是
 > 医生复核 11 份草稿 + 200 例真实数据验证。
+
+---
+
+## 36. 2026-12-02 / 0.11.0 / 校内 pilot 复核台
+
+### 问题
+
+- 0.10.0 的批量复核只有 CLI；让同学/老师参与 pilot 时，要教他们记
+  `agent reviews next`、`agent review --approve`，操作门槛高，也无法在浏览器里看影像。
+- 项目需要从“工程演示”走到“学校内可做的小研究”：有研究问题、参与者、任务、
+  指标、排期和伦理边界，而不是再加一个模型。
+
+### 尝试
+
+1. 新增 `src/medvlm/server/pilot.py`：`create_pilot_router(settings)`，挂载
+   `/pilot` 队列、`/pilot/{id}` 详情、`/pilot/{id}/image`、`POST /pilot/{id}/review`；
+   自包含 HTML/CSS，不引入前端依赖。
+2. `WorkflowSettings.review_db_path` 统一 Web 与 CLI 的 SQLite 队列。
+3. approve 支持在 textarea 直接改稿；reject 不产生 `report.md`；
+   影像默认只允许 `data/`、`reports/` 下的文件。
+4. 新增 `docs/agent/PILOT-SCHOOL.md`：20 例、3–5 名参与者、单例耗时/接受率/
+   关键错误发现率/SUS，4 周排期与伦理边界。
+5. 新增 `tests/test_pilot_ui.py` 9 条：队列、详情、影像、改稿 approve、
+   reject、空 reviewer、重复复核、越界影像、状态筛选。
+
+### 结果
+
+- 全量 **379 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 复核台可打开已有 P0 队列的 11 条 `awaiting_review`；approve 后
+  `review.json` 与 `report.md` 同步，reject 不产最终报告。
+- 页面顶部固定“研究原型 · 非医疗器械 · 必须人工复核”；没有登录/权限/电子签名，
+  只适合校内可信环境。
+
+### 取舍
+
+- **先做可用性 pilot，不做临床验证**：20 例合成/公开数据只能回答“流程能不能走”，
+  不能回答“AI 诊断准不准”。
+- **复用文件状态机，不重写工作流**：Web 只是 `review.json` 的视图；
+  CLI、Web、SQLite 共享同一状态，避免两套逻辑。
+- **不做账号/权限/电子签名**：这些是临床部署门槛，不是校内 pilot 的前置；
+  但必须在页面上明确标注，不能把原型当产品。
+- **9 条 UI 测试而不是截图验收**：测状态转换、越界影像、重复复核；
+  视觉细节靠浏览器 smoke，不用脆弱的 snapshot。
+
+### 面试一句
+
+> 我把 CLI 复核队列做成了一个校内 pilot 台：3–5 名同学/老师用浏览器看 20 例
+> AI 草稿，改稿或拒绝，系统记录 reviewer 和时间；9 条 UI 测试保证“没有复核
+> 就没有最终报告”。它是可用性 pilot，不是临床验证；我没把 379 个测试说成
+> 诊断准确率。
+
+### 下一步
+
+- 2 人 dry run，修文案/计时/浏览器兼容；
+- 正式 3–5 人 pilot，收 SUS、单例耗时、关键错误发现率；
+- 根据结果决定是否加权限/电子签名/审核分配，而不是先堆功能。

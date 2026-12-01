@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-370%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-379%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 370 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 379 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -141,6 +141,8 @@ python -m medvlm serve --config configs/serve.yaml
 | `src/medvlm/privacy.py` | API 文本上传前的轻量去标识化 |
 | `src/medvlm/workflow/` | 纵向病例长程工作流：LangGraph 图、SQLite checkpoint、人工复核、断点恢复 |
 | `src/medvlm/review.py` | 单图草稿的医生复核状态机：awaiting_review → approved/rejected，落盘审计 |
+| `src/medvlm/review_store.py` | 复核队列 SQLite 索引与审计事件；文件状态仍是唯一来源 |
+| `src/medvlm/server/pilot.py` | 校内 pilot 复核台：`/pilot` 队列、详情、改稿、approve/reject |
 | `src/medvlm/safety.py` | 免责声明、危险信号、输出后处理 |
 | `src/medvlm/evaluate/runtime_benchmark.py` | 运行时配对评测：安全/保留/CI/McNemar |
 | `src/medvlm/evaluate/` | 中文可用指标 + 离线基准与报告 |
@@ -417,6 +419,29 @@ Verifier 11/11；待复核 11；p50/p95 **4,596 / 6,596 ms**。但质量抽读�
 愿意用。`syn-abn-005` 仍是安全误拒。详见
 [M5-BATCH-REVIEW.md](docs/agent/M5-BATCH-REVIEW.md)。
 
+## 校内 pilot 复核台（0.11.0）
+
+0.10.0 的队列只有 CLI；0.11.0 加了本地 `/pilot` 页面，让参与 pilot 的同学
+不用记命令就能按队列看草稿、改稿、通过或拒绝。它仍是研究原型：无登录、无权限、
+无电子签名，**不能用于真实临床**。
+
+```powershell
+# 队列页：模型未加载也能打开；用已有的 11 条待复核记录
+python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
+
+# 浏览器打开
+# http://127.0.0.1:8080/pilot
+```
+
+页面只读 `data/workflow/reviews.sqlite` 与 `review.json`，影像默认只允许
+`data/`、`reports/` 下的文件。approve 时可直接在文本框改稿，最终报告与
+`reviewer`、`reviewed_at` 一起落盘；reject 不产生 `report.md`。
+校内 pilot 的研究问题、20 例设计、指标、4 周排期与伦理边界见
+[PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
+
+**验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **379 passed / 2 skipped**。
+
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 
 头 CT + 报告的公开数据没有可用替代：HEADLINE 已关闭，CQ500/RSNA 只有标签。
@@ -611,6 +636,10 @@ Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；160 例 200 步后 2
 **0.10.0 完成 20 例批量复核 + SQLite 队列**：19/20 action 正确、0 failed、11 条
 待复核；但 3 份异常草稿自相矛盾、5 份正常草稿空泛，因此仍未自动 approve。
 见 [M5-BATCH-REVIEW.md](docs/agent/M5-BATCH-REVIEW.md)。
+**0.11.0 完成校内 pilot 复核台**：`/pilot` 队列 + 详情 + 改稿 + approve/reject，
+把 11 条待复核记录从 CLI 变成可点页面；方案、指标、伦理与 4 周排期见
+[PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。**仍不是临床系统**，没有登录/权限/
+电子签名，pilot 结果只写可用性，不写诊断准确率。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +

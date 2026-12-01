@@ -197,6 +197,7 @@ class WorkflowSettings:
 
     db_path: Path = Path("data/workflow/cases.sqlite")
     checkpoint_path: Path = Path("data/workflow/checkpoints.sqlite")
+    review_db_path: Path = Path("data/workflow/reviews.sqlite")
     artifacts_dir: Path = Path("reports/cases")
     max_attempts: int = 3
     review_required: bool = False

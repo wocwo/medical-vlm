@@ -1,5 +1,44 @@
 # 变更记录
 
+## 0.11.0 — 校内 pilot 复核台
+
+0.10.0 的复核队列只有 CLI；这一版加了一个本地 `/pilot` 页面，让参与校内 pilot 的
+同学/老师可以按队列看草稿、改稿、approve/reject。它仍是研究原型：没有登录、权限、
+电子签名、并发锁，不能用于真实临床。
+
+### 新增
+
+- `src/medvlm/server/pilot.py`：`create_pilot_router(settings)`，挂载
+  `/pilot`、`/pilot/{review_id}`、`/pilot/{review_id}/image`、
+  `POST /pilot/{review_id}/review`；自包含 HTML/CSS，无新前端依赖。
+- `WorkflowSettings.review_db_path`：默认 `data/workflow/reviews.sqlite`，
+  让 Web 队列与 CLI 共用同一个库。
+- `docs/agent/PILOT-SCHOOL.md`：20 例、3–5 名参与者、单例耗时/接受率/关键错误
+  发现率/SUS 的 4 周 pilot 方案与伦理边界。
+- `tests/test_pilot_ui.py` 9 条：队列、详情、影像、approve 改稿、reject、
+  空 reviewer、重复复核、越界影像、状态筛选。
+
+### 行为
+
+- 页面顶部固定标注“研究原型 · 非医疗器械 · 必须人工复核”。
+- approve 可直接在 textarea 改稿；最终 `report.md` 与 reviewer/reviewed_at 落盘。
+- reject 不产生 `report.md`；重复复核返回 400。
+- 影像默认只允许 `data/`、`reports/` 下的文件；越界返回 403。
+- 队列页不依赖模型加载，模型未就绪时也能打开。
+
+### 验证
+
+- 全量 **379 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 用已有 P0 队列（11 条 awaiting_review）启动 `medvlm serve`，浏览器 smoke
+  队列/详情/approve 流程；不真的修改 P0 记录。
+
+### 限制
+
+- 无登录、权限、CSRF、并发锁、电子签名；只适合校内可信环境。
+- 计时是提交时间近似，不是操作级日志。
+- 文件 `review.json` 与 SQLite 仍非事务双写。
+- 不能把 pilot 结果写成临床准确率；它是可用性/流程可行性研究。
+
 ## 0.10.0 — 20 例批量复核 + SQLite 队列
 
 单图复核只证明了链路，不能证明“可用工作流”。这一版做两件事：P0 用 20 例分层

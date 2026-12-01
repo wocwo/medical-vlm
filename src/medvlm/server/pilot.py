@@ -1,0 +1,241 @@
+"""校内 pilot 的本地复核台。
+
+这不是医院工作台：没有登录、权限、电子签名和并发锁。它只解决一个具体问题：
+让参与 pilot 的同学不用记 CLI，也能按队列看草稿、改稿、approve/reject。
+
+文件仍是 ``review.json`` / ``draft.md`` / ``report.md``；SQLite 只是队列索引。
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Form, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+
+from medvlm.config import Settings
+from medvlm.review import approve_review, load_review, reject_review
+from medvlm.review_store import ReviewStore, ReviewStoreError
+
+_STATUSES = ("awaiting_review", "approved", "rejected")
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def _e(value: Any) -> str:
+    return html.escape("" if value is None else str(value))
+
+
+def _page(title: str, body: str) -> str:
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_e(title)} · MedVLM pilot</title>
+<style>
+body{{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;max-width:1100px;margin:2rem auto;
+padding:0 1rem;color:#17202a;background:#f6f8fa;line-height:1.5}}
+header{{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}}
+h1{{font-size:1.35rem;margin:.2rem 0}} a{{color:#0b57d0;text-decoration:none}}
+.card{{background:#fff;border:1px solid #d8dee4;border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}}
+.stats{{display:flex;gap:1rem;flex-wrap:wrap}} .stat{{background:#fff;border:1px solid #d8dee4;
+border-radius:10px;padding:.7rem 1rem;min-width:120px}} .num{{font-size:1.4rem;font-weight:700}}
+table{{width:100%;border-collapse:collapse}} th,td{{text-align:left;padding:.5rem;border-bottom:1px solid #eaeef2;
+vertical-align:top}} th{{color:#57606a;font-size:.85rem}}
+.badge{{display:inline-block;padding:.1rem .45rem;border-radius:999px;background:#eaeef2;font-size:.8rem}}
+.warn{{background:#fff8c5;border-color:#d4a72c}} .grid{{display:grid;grid-template-columns:1.1fr .9fr;gap:1rem}}
+img{{max-width:100%;border-radius:6px;background:#000}} textarea{{width:100%;min-height:260px;font:inherit;
+padding:.6rem;border:1px solid #d8dee4;border-radius:6px}} input{{font:inherit;padding:.45rem;border:1px solid #d8dee4;
+border-radius:6px}} button{{font:inherit;padding:.5rem .9rem;border:1px solid #0b57d0;border-radius:6px;
+background:#0b57d0;color:#fff;cursor:pointer}} button.secondary{{background:#fff;color:#b42318;border-color:#b42318}}
+pre{{white-space:pre-wrap;background:#f6f8fa;padding:.7rem;border-radius:6px;max-height:320px;overflow:auto}}
+@media(max-width:800px){{.grid{{grid-template-columns:1fr}}}}
+</style></head><body>
+<header><div><h1>{_e(title)}</h1><div class="badge">研究原型 · 非医疗器械 · 必须人工复核</div></div>
+<a href="/pilot">队列</a></header>{body}</body></html>"""
+
+
+def create_pilot_router(
+    settings: Settings, *, allowed_roots: tuple[Path, ...] | None = None
+) -> APIRouter:
+    """挂载 ``/pilot``；测试可传临时根目录，生产默认只允许 data/reports。"""
+
+    db_path = settings.workflow.review_db_path
+    roots = tuple(
+        Path(root).resolve() for root in (allowed_roots or (Path("data"), Path("reports")))
+    )
+    router = APIRouter(prefix="/pilot", tags=["pilot"])
+
+    def _store() -> ReviewStore:
+        return ReviewStore(db_path)
+
+    def _row(review_id: str) -> dict[str, Any]:
+        try:
+            with _store() as store:
+                return store.get(review_id)
+        except ReviewStoreError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _record(row: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return load_review(Path(row["out_dir"]))
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=f"复核记录不可读：{exc}") from exc
+
+    def _image_path(record: dict[str, Any]) -> Path:
+        image = Path(str(record.get("image") or "")).resolve()
+        if not image.is_file() or image.suffix.lower() not in _IMAGE_SUFFIXES:
+            raise HTTPException(status_code=404, detail="找不到可显示的影像")
+        if roots and not any(image == root or root in image.parents for root in roots):
+            raise HTTPException(status_code=403, detail="影像不在 pilot 允许的数据目录内")
+        return image
+
+    def _bad_request(message: str) -> HTMLResponse:
+        return HTMLResponse(
+            _page("操作失败", f'<div class="card warn"><p>{_e(message)}</p>'
+                  '<p><a href="/pilot">返回队列</a></p></div>'),
+            status_code=400,
+        )
+
+    @router.get("", response_class=HTMLResponse)
+    def index(status: str = Query("awaiting_review")) -> HTMLResponse:
+        if status not in _STATUSES:
+            status = "awaiting_review"
+        with _store() as store:
+            rows = store.list(status=status, limit=100)
+            stats = store.stats()
+        body = [
+            '<div class="stats">',
+            f'<div class="stat"><div class="num">{stats["awaiting_review"]}</div>待复核</div>',
+            f'<div class="stat"><div class="num">{stats["approved"]}</div>已通过</div>',
+            f'<div class="stat"><div class="num">{stats["rejected"]}</div>已拒绝</div>',
+            f'<div class="stat"><div class="num">{stats["total"]}</div>总数</div>',
+            "</div>",
+        ]
+        if not rows:
+            body.append('<div class="card">当前队列为空。</div>')
+        else:
+            body.append('<div class="card"><table><thead><tr><th>病例</th><th>分组</th>'
+                        '<th>模型</th><th>延迟</th><th>状态</th><th></th></tr></thead><tbody>')
+            for row in rows:
+                latency = (
+                    f"{row['latency_ms']:.0f} ms"
+                    if row["latency_ms"] is not None
+                    else "-"
+                )
+                body.append(
+                    "<tr>"
+                    f"<td>{_e(row['review_id'])}</td>"
+                    f"<td>{_e(row['group_name'] or '-')}</td>"
+                    f"<td>{_e(row['model'] or '-')}</td>"
+                    f"<td>{_e(latency)}</td>"
+                    f"<td><span class=\"badge\">{_e(row['status'])}</span></td>"
+                    f"<td><a href=\"/pilot/{_e(row['review_id'])}\">打开</a></td>"
+                    "</tr>"
+                )
+            body.append("</tbody></table></div>")
+        body.append(
+            '<p><a href="/pilot?status=approved">看已通过</a> · '
+            '<a href="/pilot?status=rejected">看已拒绝</a></p>'
+        )
+        return HTMLResponse(_page("复核队列", "".join(body)))
+
+    @router.get("/{review_id}", response_class=HTMLResponse)
+    def detail(review_id: str) -> HTMLResponse:
+        row = _row(review_id)
+        record = _record(row)
+        status = str(record.get("status"))
+        report = str(record.get("report") or "")
+        facts = json.dumps(record.get("facts") or [], ensure_ascii=False, indent=2)
+        verification = json.dumps(record.get("verification") or {}, ensure_ascii=False, indent=2)
+        image = f"/pilot/{_e(review_id)}/image"
+        body = [
+            '<div class="card">',
+            f'<p><b>病例</b> {_e(review_id)} · <b>状态</b> {_e(status)} · '
+            f'<b>模型</b> {_e(record.get("model") or "-")}</p>',
+            f'<p><b>问题</b> {_e(record.get("prompt") or "-")}</p>',
+            "</div>",
+            '<div class="grid">',
+            '<div class="card">',
+            f'<img src="{image}" alt="case image">',
+            "</div>",
+            '<div class="card">',
+            "<h2>AI 草稿</h2>",
+        ]
+        if status == "awaiting_review":
+            body.extend(
+                [
+                    f'<form method="post" action="/pilot/{_e(review_id)}/review">',
+                    f'<textarea name="edited_report">{_e(report)}</textarea>',
+                    '<p><label>复核人 <input name="reviewer" required placeholder="姓名/工号"></label></p>',
+                    '<p><label>备注 <input name="note" placeholder="可选"></label></p>',
+                    '<p><button name="action" value="approve" type="submit">通过并生成报告</button> '
+                    '<button class="secondary" name="action" value="reject" type="submit">拒绝</button></p>',
+                    "</form>",
+                    '<p class="badge">通过时可直接在上面的文本框改稿；不改则使用 AI 草稿原文。</p>',
+                ]
+            )
+        else:
+            body.append(f"<pre>{_e(record.get('final_report') or report)}</pre>")
+            body.append(
+                f'<p><b>复核人</b> {_e(record.get("reviewer") or "-")} · '
+                f'<b>备注</b> {_e(record.get("note") or "-")}</p>'
+            )
+        body.extend(
+            [
+                "</div></div>",
+                '<div class="card"><h2>工具事实 / 校验</h2>',
+                f"<pre>{_e(facts)}</pre>",
+                f"<pre>{_e(verification)}</pre>",
+                "</div>",
+            ]
+        )
+        return HTMLResponse(_page(f"复核 {review_id}", "".join(body)))
+
+    @router.get("/{review_id}/image")
+    def image(review_id: str) -> FileResponse:
+        row = _row(review_id)
+        record = _record(row)
+        return FileResponse(_image_path(record))
+
+    @router.post("/{review_id}/review")
+    def review(
+        review_id: str,
+        action: Annotated[str, Form()],
+        reviewer: Annotated[str, Form()] = "",
+        note: Annotated[str, Form()] = "",
+        edited_report: Annotated[str, Form()] = "",
+    ) -> Any:
+        row = _row(review_id)
+        record = _record(row)
+        if record.get("status") != "awaiting_review":
+            return _bad_request(f"当前状态是 {record.get('status')}，不能重复复核")
+        if not reviewer.strip():
+            return _bad_request("复核人不能为空")
+        out_dir = Path(row["out_dir"])
+        try:
+            if action == "approve":
+                report = edited_report.strip() or None
+                record = approve_review(out_dir, reviewer=reviewer, note=note, report=report)
+                new_status = "approved"
+            elif action == "reject":
+                record = reject_review(out_dir, reviewer=reviewer, note=note)
+                new_status = "rejected"
+            else:
+                return _bad_request("action 只能是 approve 或 reject")
+            with _store() as store:
+                store.decide(
+                    review_id,
+                    status=new_status,
+                    reviewer=reviewer,
+                    note=note,
+                )
+        except (ValueError, ReviewStoreError) as exc:
+            return _bad_request(str(exc))
+        return RedirectResponse(f"/pilot?status={new_status}", status_code=303)
+
+    return router
+
+
+__all__ = ["create_pilot_router"]
