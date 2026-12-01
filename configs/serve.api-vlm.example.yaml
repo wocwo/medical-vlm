@@ -1,0 +1,61 @@
+# API VLM 草稿 + 医生复核示例（cloud profile）。
+# 用法（PowerShell）：
+#   $env:MEDVLM_API_KEY = (Get-Content $HOME\.medvlm_key -Raw).Trim()
+#   python -m medvlm doctor --config configs/serve.api-vlm.example.yaml
+#   python -m medvlm agent run --config configs/serve.api-vlm.example.yaml \
+#     --image data/iu_xray_hf/images/<id>.png \
+#     --prompt "Generate a radiology report for this chest radiograph." \
+#     --planner rule --review --out reports/review-demo
+#   python -m medvlm agent review --dir reports/review-demo \
+#     --approve --reviewer "Dr. Demo" --note "已核对"
+#
+# 数据边界：cloud 会把图像上传到 API；只用于获得授权的数据。
+# 这里选用 Qwen VLM 的 OpenAI-compatible 端点；换成其他供应商只改
+# api_base_url / api_model。api_key 不写进本文件。
+
+model:
+  backend: qwen2_5_vl
+  name_or_path: D:/medvlm-models/Qwen2-VL-2B-Instruct
+  dtype: bfloat16
+  device_map: cuda
+  quantization: 4bit
+  max_new_tokens: 128
+  temperature: 0.3
+  top_p: 0.9
+  do_sample: false
+  max_image_pixels: 65536
+  generate_timeout_s: 120
+
+rag:
+  enabled: false
+  index_dir: data/index/seed
+  kb_path: data/kb/seed_kb.jsonl
+  embedding_model: hashing
+  embedding_dim: 2048
+  top_k: 3
+  min_score: 0.15
+  hybrid_alpha: 0.5
+  auto_build_index: false
+
+agent:
+  planner: rule
+  max_steps: 12
+  max_tool_calls: 16
+  max_per_tool: 3
+  max_wall_time_s: 180
+  report_max_tokens: 512
+  planner_max_tokens: 640
+  trace_dir: reports/traces
+
+deployment:
+  profile: cloud
+  image_upload: allowed
+  text_upload: deidentified
+  api_base_url: https://maas.qianwenaiapi.com/compatible-mode/v1
+  api_key_env: MEDVLM_API_KEY
+  api_model: qwen3-vl-plus
+  api_timeout_s: 120
+  api_max_retries: 1
+
+log_level: INFO
+seed: 42

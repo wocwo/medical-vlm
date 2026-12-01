@@ -142,10 +142,32 @@ def build_parser() -> argparse.ArgumentParser:
     agent_run.add_argument(
         "--out", help="运行产物目录：写入 result.json / report.md / trace.jsonl"
     )
+    agent_run.add_argument(
+        "--review",
+        action="store_true",
+        help="只生成 draft.md + review.json，等待医生复核（必须同时指定 --out）",
+    )
     agent_run.add_argument("--json", action="store_true", help="以 JSON 输出完整结果")
     agent_run.add_argument("--max-steps", type=int, help="覆盖最大步数")
     agent_run.add_argument("--max-tool-calls", type=int, help="覆盖最大工具调用次数")
     agent_run.add_argument("--max-per-tool", type=int, help="覆盖单工具最大调用次数")
+
+    agent_review = agent_sub.add_parser(
+        "review",
+        parents=[common],
+        help="医生复核 agent run --review 生成的草稿",
+    )
+    agent_review.add_argument("--dir", required=True, help="agent run --review 的产物目录")
+    decision_group = agent_review.add_mutually_exclusive_group(required=True)
+    decision_group.add_argument("--approve", action="store_true", help="通过并生成 report.md")
+    decision_group.add_argument("--reject", action="store_true", help="拒绝，不生成最终报告")
+    agent_review.add_argument("--reviewer", required=True, help="复核医生姓名/工号")
+    agent_review.add_argument("--note", default="", help="复核意见")
+    agent_review.add_argument(
+        "--report",
+        help="医生修改后的报告文件；不传则使用 draft.md 原文（仅 --approve 有效）",
+    )
+    agent_review.add_argument("--json", action="store_true", help="以 JSON 输出复核记录")
 
     case = subparsers.add_parser("case", help="M2 纵向病例工作流（LangGraph）")
     case_sub = case.add_subparsers(dest="case_command", required=True)
@@ -383,6 +405,9 @@ def _cmd_diagnose(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
+    if args.agent_command == "review":
+        return _cmd_agent_review(args)
+
     from medvlm.adapters import resolve_models
     from medvlm.agent import (
         AgentRuntime,
@@ -396,6 +421,10 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
     from medvlm.imaging import load_image
     from medvlm.models import create_model
     from medvlm.models.mock import MockVLM
+
+    review = bool(getattr(args, "review", False))
+    if review and not getattr(args, "out", None):
+        raise ValueError("--review 需要同时指定 --out（草稿与复核记录目录）")
 
     profile = settings.deployment.profile
     if settings.model.backend == "mock" and profile != "local":
@@ -452,19 +481,91 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
         trace_path=trace_path,
     )
 
+    review_record = None
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "result.json").write_text(
             json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        (out_dir / "report.md").write_text(result.report + "\n", encoding="utf-8")
+        if review:
+            if result.status != "completed":
+                raise ValueError(
+                    f"--review 只支持 completed 结果，当前为 {result.status}；未生成草稿"
+                )
+            from medvlm.review import create_review
+
+            review_record = create_review(
+                out_dir,
+                report=result.report,
+                image=str(args.image),
+                prompt=args.prompt,
+                model=result.model,
+                profile=settings.deployment.profile,
+                request_id=result.request_id,
+                trace_path=result.trace_path,
+                facts=[fact.to_dict() for fact in result.facts],
+                verification=result.verification,
+                safe_mode=result.safe_mode,
+            )
+            print(
+                f"草稿已写入 {out_dir / 'draft.md'}；等待医生复核（review.json）",
+                file=sys.stderr,
+            )
+        else:
+            (out_dir / "report.md").write_text(result.report + "\n", encoding="utf-8")
         print(f"运行产物已写入: {out_dir}", file=sys.stderr)
 
+    payload = result.to_dict()
+    if review_record is not None:
+        payload["review"] = review_record
     if args.json:
-        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(result.to_markdown())
+        if review_record is not None:
+            print(
+                f"\n> 草稿待复核：`{out_dir / 'draft.md'}` ｜ "
+                f"`python -m medvlm agent review --dir {out_dir} --approve --reviewer <姓名>`"
+            )
     return 0 if result.status in {"completed", "refused"} else 1
+
+
+def _cmd_agent_review(args: argparse.Namespace) -> int:
+    from medvlm.review import approve_review, reject_review
+
+    out_dir = Path(args.dir)
+    note = getattr(args, "note", "") or ""
+    if args.reject and getattr(args, "report", None):
+        raise ValueError("--report 只能与 --approve 一起使用")
+
+    if args.approve:
+        edited = None
+        report_path = getattr(args, "report", None)
+        if report_path:
+            path = Path(report_path)
+            if not path.is_file():
+                raise FileNotFoundError(f"找不到医生修改后的报告：{path}")
+            edited = path.read_text(encoding="utf-8").strip()
+            if not edited:
+                raise ValueError(f"医生修改后的报告为空：{path}")
+        record = approve_review(
+            out_dir,
+            reviewer=args.reviewer,
+            note=note,
+            report=edited,
+        )
+    else:
+        record = reject_review(out_dir, reviewer=args.reviewer, note=note)
+
+    if args.json:
+        print(json.dumps(record, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"复核状态: {record['status']} ｜ reviewer: {record['reviewer']} ｜ "
+            f"报告: {record.get('final_path') or '未生成'}"
+        )
+    return 0
+
 
 
 def _cmd_case(args: argparse.Namespace, settings: Settings) -> int:

@@ -1,5 +1,40 @@
 # 变更记录
 
+## 0.9.0 — API VLM 草稿 + 医生复核工作流
+
+API VLM 比 2B 微调更会写报告，但仍有假阳性与幻觉。这一版不追求“自动出报告”，
+而是把 API VLM 降级为**草稿生成器**：草稿、事实、trace 与模型信息落在同一份
+复核记录里，医生 approve 后才产生最终 `report.md`，reject 则不产出报告。
+
+### 新增
+
+- `src/medvlm/review.py`：文件级复核状态机
+  `awaiting_review → approved/rejected`；`create_review()` / `approve_review()` /
+  `reject_review()` / `load_review()`；`reviewer` 必填，支持医生改稿。
+- `agent run --review`：必须配 `--out`，只写 `draft.md` + `review.json`，不写最终
+  `report.md`；非 `completed` 结果不进入复核。
+- `agent review --dir DIR --approve|--reject --reviewer NAME [--note] [--report FILE]`：
+  approve 生成 `report.md`，reject 删除旧最终报告且不生成；重复复核报错。
+- `configs/serve.api-vlm.example.yaml`：Qwen `qwen3-vl-plus` 的 cloud profile 示例，
+  图像上传显式 `allowed`，文本 `deidentified`。
+- `tests/test_review.py` 10 条：创建/覆盖保护、approve/reject、改稿、重复复核、
+  reviewer/空报告校验、CLI 集成。
+
+### 实测
+
+- 全量 **359 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 本地 mock 的 `agent run --review` → `agent review --approve` 已跑通，产物为
+  `draft.md` / `review.json` / `report.md`。
+- 真实 Qwen API smoke 未完成：当前 `.medvlm_key` 对该端点返回
+  `HTTP 401 invalid_api_key`，因此不宣称“真实 API 已验证”。
+
+### 限制
+
+- 单机文件级，无数据库、并发锁、用户认证或电子签名；`reviewer` 只是字符串。
+- 没有医生审核 UI；改稿需要先保存为文件再 `--report`。
+- `cloud` 会把图像上传到 API；只对获授权的数据使用。
+- 仍可能幻觉，医生复核是必需边界，不是可选项。
+
 ## 0.8.3 — 否定感知标签、英文 prompt 与 160 例平衡 smoke
 
 0.8.2 的 1,000 例“783 阳性 + 217 正常”是关键词初筛，`no pleural effusion`

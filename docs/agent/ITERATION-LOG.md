@@ -35,6 +35,7 @@
 | 200 步微调 | 2026-12-01 | 0.8.1 | 3 步不能回答“多跑会不会变好” | 200 步 + base/adapter val 20 + 输出多样性 | loss 1.2464；BLEU/ROUGE 上升；adapter **20/20 同一模板** | 模式坍缩，负结果 |
 | 1,000 例微调 | 2026-12-01 | 0.8.2 | 160 例太少，正常模板占多数 | HF 镜像 1,000 例 800/100/100 + 200 步 | loss 1.6135；unique 1→8；**87/100 同一模板** | 加数据没解决坍缩，标签仍脏 |
 | 平衡 smoke | 2026-12-01 | 0.8.3 | 关键词把否定句算阳性 | 否定感知标签 + 英文 prompt + 160 例 80/80 平衡、50 步 | exact unique 16/16，但语义异常召回 **0/8** | 数据修对了，2B 仍学不会图文对应；不扩全量 |
+| API 草稿复核 | 2026-12-01 | 0.9.0 | API VLM 有幻觉，不能直接出报告 | `review.py` + `agent run --review` / `agent review`；草稿→医生 approve/reject | 359 tests；mock 流程跑通；真实 Qwen smoke **401**，未宣称验证 | 先把“人复核”做成不可绕过的工作流 |
 
 ---
 
@@ -817,7 +818,7 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.8.3） | **349 passed, 2 skipped** |
+| 全量测试（0.9.0） | **359 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
@@ -826,6 +827,7 @@ quality 成功
 | 报告卫生回归 | 2 |
 | claim 级校验 | 9 |
 | 否定感知标签 | 11 |
+| M5 草稿复核 | 10 |
 | IU X-Ray 数据管线 | 6 |
 | 20 例 M2 批量 | 20/20 completed、attempts=1 |
 | 幂等重跑 | skipped=20 |
@@ -836,7 +838,7 @@ quality 成功
 | val 20 输出多样性 | base 18/20；adapter **1/20**（dominant 1.00） |
 | IU X-Ray 1,000 例 200 步 | loss 1.6135；75.9 min；峰值 3,183.7 MiB |
 | val 100 输出多样性 | base 81；adapter **8**（dominant 0.87） |
-| 当前版本 | 0.8.2 |
+| 当前版本 | 0.9.0 |
 
 ### 16.3 证据在哪
 
@@ -909,11 +911,13 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.8.3（否定感知标签 + 英文 prompt + 160 例平衡 smoke；语义异常召回 0/8）
-- 最后代码提交：0.8.2 `599a2cc`；0.8.3 为当前未提交改动
-- 测试：349 passed, 2 skipped
-- 下一步候选：先审计 30 条异常图文对，再加“生成→标签器→异常召回”门线；
-  若仍失败，换更强 Reporter/API Reporter；API 延迟/成本；FastAPI/Postgres/审计
+- 版本：0.9.0（API VLM 草稿 + 医生复核工作流）
+- 最后代码提交：0.8.3 `85d8988`；0.9.0 为当前未提交改动
+- 测试：359 passed, 2 skipped
+- 已验证：mock 的 `agent run --review` → `agent review --approve/--reject`；
+  真实 Qwen smoke 因 `HTTP 401 invalid_api_key` 未完成
+- 下一步候选：换有效 Qwen key 跑真实单例；批量复核队列；数据库/权限/电子签名；
+  API 延迟/成本；FastAPI/Postgres/审计
 
 ---
 
@@ -1816,3 +1820,61 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 > 提到 6/8，但正常例假阳性 4/8，还把一例侧位片写成“前纵隔大肿块、胸腺瘤”。所以
 > 我没有因为召回变高就接生产——医院场景里，漏诊和幻觉都要算错误，API VLM 目前只能
 > 做草稿，必须医生复核。
+
+---
+
+## 33. 2026-12-01 / 0.9.0 / API VLM 草稿 + 医生复核
+
+### 问题（现状证据）
+
+- 16 例 API VLM 探测里，`qwen3-vl-plus` 异常召回 6/8，但正常例假阳性 4/8；
+  还把一例侧位片写成“前纵隔大肿块、胸腺瘤”。它能写，但不能直接签字。
+- 2B 微调三次都坍缩成正常模板；继续加数据/步数没有意义。
+- 医院流程真正缺的不是“再换个模型”，而是“AI 草稿不能绕过医生”这个强制边界。
+
+### 尝试
+
+- 新增 `src/medvlm/review.py`，文件级状态机：
+  `awaiting_review → approved/rejected`；没有 `review.json` 不能复核；
+  approve 必须有 reviewer，可带医生改稿；reject 删除旧 `report.md`、保留草稿与理由；
+  同一目录不能重复初始化，避免覆盖审计记录。
+- `agent run --review`：只写 `draft.md` + `review.json`，不写 `report.md`；
+  非 completed 结果不进入复核。
+- `agent review --dir DIR --approve/--reject --reviewer NAME [--note] [--report FILE]`：
+  医生在命令行完成复核；`--report` 只能配 approve。
+- `configs/serve.api-vlm.example.yaml`：cloud + Qwen `qwen3-vl-plus`，图像上传显式
+  `allowed`，文本 `deidentified`，Planner 仍用 rule（不让 VLM 既规划又写报告）。
+
+### 结果（可复现）
+
+| 项 | 结果 |
+| --- | --- |
+| 全量测试 | **359 passed, 2 skipped** |
+| M5 复核测试 | 10 条 |
+| mock 单图 | `run --review` → `review.json` → `approve` → `report.md` |
+| reject | 不产生 `report.md`，保留 `draft.md` 与理由 |
+| 真实 Qwen smoke | **未完成**：`HTTP 401 invalid_api_key` |
+
+真实 smoke 的两个卡点：
+
+1. 先用胸片 `iu_hf_00003.png`，被 CT 质量门以“对比度过低（std 0.248 < 0.30）”
+   拒绝；没有为了跑通而放宽阈值，这是正确的安全行为。
+2. 换头颅 CT `syn-abn-001.png`，quality/measure/red_flags 成功，finalize 调 Qwen
+   返回 401；`$HOME\.medvlm_key` 不是该端点有效 key。没有伪造“真实 API 已跑通”。
+
+### 取舍
+
+- **先做文件级，不做服务化**：单图演示只需要目录 + JSON；数据库、并发锁、权限、
+  电子签名留到多用户阶段。M2 `case` 已有 LangGraph 复核，但它绑定 manifest/DB，
+  单图场景太重。
+- **复核不是 UI 弹窗，而是产物状态机**：没有 `review.json` 就没有最终报告；
+  这样审计能回答“谁、什么时候、基于哪份草稿、改了什么”。
+- **不把“医生改稿”藏起来**：`review.json` 同时保存 `report`（AI 草稿）与
+  `final_report`（医生最终版），差异可追溯。
+- **真实 API 未验证就写未验证**：测试通过只证明状态机；不能把 mock 当成 API 证据。
+
+### 面试一句
+
+> 我没让 API VLM 直接出报告，而是把它降级成草稿：`review.json` 不变成 approved，
+> 系统就不生成 `report.md`；医生可以改稿、拒绝，所有动作留痕。真实 Qwen key 那次
+> 是 401，我没把它包装成“跑通”，只把它记成未验证。

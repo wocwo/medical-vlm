@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-349%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-359%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 349 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 359 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -140,11 +140,12 @@ python -m medvlm serve --config configs/serve.yaml
 | `src/medvlm/adapters/` | OpenAI-compatible 文本/视觉客户端、Mock、按 profile 组装 `ModelBundle` |
 | `src/medvlm/privacy.py` | API 文本上传前的轻量去标识化 |
 | `src/medvlm/workflow/` | 纵向病例长程工作流：LangGraph 图、SQLite checkpoint、人工复核、断点恢复 |
+| `src/medvlm/review.py` | 单图草稿的医生复核状态机：awaiting_review → approved/rejected，落盘审计 |
 | `src/medvlm/safety.py` | 免责声明、危险信号、输出后处理 |
 | `src/medvlm/evaluate/runtime_benchmark.py` | 运行时配对评测：安全/保留/CI/McNemar |
 | `src/medvlm/evaluate/` | 中文可用指标 + 离线基准与报告 |
 | `src/medvlm/server/` | FastAPI 应用与 Gradio 界面 |
-| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid/doctor/agent/case` |
+| `src/medvlm/cli.py` | `medvlm index/serve/ui/diagnose/rag-query/evaluate/deid/doctor/agent/case`；`agent run --review` / `agent review` |
 
 更细的设计取舍见 [docs/architecture.md](docs/architecture.md)。
 
@@ -354,6 +355,44 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 尚未做：API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
 `tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
+## API VLM 草稿 + 医生复核（0.9.0）
+
+API VLM 能恢复报告多样性，但仍有假阳性/幻觉，所以不让它直接出最终报告，而是：
+
+```
+API VLM 草稿 → review.json: awaiting_review → 医生 approve/reject → report.md
+```
+
+```powershell
+$env:MEDVLM_API_KEY = (Get-Content $HOME\.medvlm_key -Raw).Trim()
+
+# 1) 只生成草稿，不写 report.md
+python -m medvlm agent run `
+  --config configs/serve.api-vlm.example.yaml `
+  --image data/eval/hallucination/images/syn-abn-001.png `
+  --prompt "请描述这张头颅 CT 的主要所见。" `
+  --planner rule --review --out reports/review-demo
+
+# 2) 医生通过（可加 --note；改稿用 --report edited.md）
+python -m medvlm agent review `
+  --dir reports/review-demo --approve --reviewer "Dr. Chen" --note "已核对"
+
+# 3) 或拒绝：不产生最终报告，保留草稿和意见
+python -m medvlm agent review `
+  --dir reports/review-demo --reject --reviewer "Dr. Chen" --note "结论与图像不符"
+```
+
+产物：`draft.md`、`review.json`、`result.json`、`trace.jsonl`；只有 approve 才写
+`report.md`。重复复核、空 reviewer、空报告、覆盖已有记录都会被拒绝。
+
+单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
+两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
+
+**验证**：`tests/test_review.py` 10 条；全量 359 passed / 2 skipped。
+**限制**：没有数据库/权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实 Qwen
+API smoke 因 401 invalid_api_key 未完成，代码路径由 mock/单元测试覆盖。
+详见 [M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
+
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 
 头 CT + 报告的公开数据没有可用替代：HEADLINE 已关闭，CQ500/RSNA 只有标签。
@@ -541,6 +580,10 @@ Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；160 例 200 步后 2
 扩到 1,000 例（800/100/100）后 unique 只从 1 升到 8，仍有 87/100 是同一模板。
 0.8.3 先修否定感知标签与英文 prompt，再做 160 例 80/80 平衡 smoke：exact unique
 16/16，但语义异常召回 0/8——数据修对了，2B 仍没学会图文对应；不再扩全量。
+**0.9.0 完成 API VLM 草稿 + 医生复核**：`agent run --review` 只写 `draft.md` /
+`review.json`，医生 `agent review --approve/--reject` 后才产生或拒绝 `report.md`；
+10 条复核测试，真实 Qwen smoke 因 401 未完成。见
+[M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -550,7 +593,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.3 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.9.0 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 
@@ -568,7 +611,9 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
    结构化对比，下一步是序列与多期相；
 5. **检索增强的评估**：量化 RAG 的增益（同一条样本开/关 RAG 的配对比较），而不是只看单侧指标；
 6. **推理加速**：vLLM / TensorRT-LLM 后端，把 `VisionLanguageModel` 协议作为接入点；
-7. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理。
+7. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理；
+8. **复核工作流服务化**：0.9.0 是文件级单图复核，下一步接数据库/权限/电子签名，
+   把 approve/reject 从 CLI 提升到真正的医生工作台。
 
 ## 许可证
 
