@@ -55,6 +55,7 @@ def create_review(
     model: str,
     profile: str,
     request_id: str | None = None,
+    review_id: str | None = None,
     trace_path: str | None = None,
     facts: list[dict[str, Any]] | None = None,
     verification: dict[str, Any] | None = None,
@@ -78,6 +79,7 @@ def create_review(
     (directory / DRAFT_FILE).write_text(text + "\n", encoding="utf-8")
 
     record: dict[str, Any] = {
+        "review_id": review_id or request_id or directory.name,
         "request_id": request_id,
         "status": STATUS_AWAITING,
         "decision": None,

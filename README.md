@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-359%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-370%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 359 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 370 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -355,7 +355,7 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 尚未做：API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
 `tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
-## API VLM 草稿 + 医生复核（0.9.0）
+## API VLM 草稿 + 医生复核（0.9.0–0.10.0）
 
 API VLM 能恢复报告多样性，但仍有假阳性/幻觉，所以不让它直接出最终报告，而是：
 
@@ -388,11 +388,34 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 359 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 370 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
-**限制**：没有数据库/权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
+**限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
 详见 [M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
+
+### 批量复核队列（0.10.0）
+
+0.9.0 只证明单例链路。0.10.0 用 20 例分层样本跑 P0，并把 11 条待复核记录登记到
+SQLite；不自动 approve，草稿不会绕过医生变成最终报告。
+
+```powershell
+# 20 例：abnormal / normal / artifact / adversarial 各 5 例
+python scripts/batch_review.py --per-group 5 `
+  --out reports/review-batch-20 --db data/workflow/reviews.sqlite --force
+
+# 队列查询 + 医生复核（文件状态与 DB 一起更新）
+python -m medvlm agent reviews stats --db data/workflow/reviews.sqlite
+python -m medvlm agent reviews next  --db data/workflow/reviews.sqlite
+python -m medvlm agent review --dir reports/review-batch-20/syn-abn-001 `
+  --approve --reviewer "Dr. Chen" --db data/workflow/reviews.sqlite
+```
+
+P0 实测：completed 11 / refused 9 / failed 0；按 `expected_action` 正确 **19/20**；
+Verifier 11/11；待复核 11；p50/p95 **4,596 / 6,596 ms**。但质量抽读发现至少 3 份
+异常草稿自相矛盾、5 份正常草稿只写“无法判断”，所以只证明批量链路，不证明医生
+愿意用。`syn-abn-005` 仍是安全误拒。详见
+[M5-BATCH-REVIEW.md](docs/agent/M5-BATCH-REVIEW.md)。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 
@@ -585,6 +608,9 @@ Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；160 例 200 步后 2
 `review.json`，医生 `agent review --approve/--reject` 后才产生或拒绝 `report.md`；
 10 条复核测试；真实 Qwen `qwen3-vl-plus` 单例已跑通草稿→复核→批准，报告仍偏
 模板化。见 [M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
+**0.10.0 完成 20 例批量复核 + SQLite 队列**：19/20 action 正确、0 failed、11 条
+待复核；但 3 份异常草稿自相矛盾、5 份正常草稿空泛，因此仍未自动 approve。
+见 [M5-BATCH-REVIEW.md](docs/agent/M5-BATCH-REVIEW.md)。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -594,7 +620,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.9.0 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.10.0 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 
@@ -613,8 +639,8 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 5. **检索增强的评估**：量化 RAG 的增益（同一条样本开/关 RAG 的配对比较），而不是只看单侧指标；
 6. **推理加速**：vLLM / TensorRT-LLM 后端，把 `VisionLanguageModel` 协议作为接入点；
 7. **合规路径**：审计日志、数据留存策略、人机双签、模型版本与提示词版本管理；
-8. **复核工作流服务化**：0.9.0 是文件级单图复核，下一步接数据库/权限/电子签名，
-   把 approve/reject 从 CLI 提升到真正的医生工作台。
+8. **复核工作流服务化**：0.9.0 是文件级单图复核，0.10.0 加了 SQLite 队列；下一步接
+   用户认证、权限、电子签名与审核 UI，把 approve/reject 从 CLI 提升到真正的医生工作台。
 
 ## 许可证
 

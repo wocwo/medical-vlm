@@ -147,6 +147,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="只生成 draft.md + review.json，等待医生复核（必须同时指定 --out）",
     )
+    agent_run.add_argument(
+        "--review-db",
+        help="可选的复核队列 SQLite；开启后把 review.json 登记为待复核",
+    )
     agent_run.add_argument("--json", action="store_true", help="以 JSON 输出完整结果")
     agent_run.add_argument("--max-steps", type=int, help="覆盖最大步数")
     agent_run.add_argument("--max-tool-calls", type=int, help="覆盖最大工具调用次数")
@@ -168,6 +172,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="医生修改后的报告文件；不传则使用 draft.md 原文（仅 --approve 有效）",
     )
     agent_review.add_argument("--json", action="store_true", help="以 JSON 输出复核记录")
+    agent_review.add_argument("--db", help="可选复核队列 SQLite；同时更新队列状态")
+
+    agent_reviews = agent_sub.add_parser(
+        "reviews",
+        parents=[common],
+        help="查看复核队列：list / next / stats",
+    )
+    reviews_sub = agent_reviews.add_subparsers(dest="reviews_command", required=True)
+    reviews_common = argparse.ArgumentParser(add_help=False)
+    reviews_common.add_argument("--db", default="data/workflow/reviews.sqlite")
+    reviews_common.add_argument("--json", action="store_true")
+    reviews_list = reviews_sub.add_parser(
+        "list", parents=[reviews_common], help="列出复核记录"
+    )
+    reviews_list.add_argument(
+        "--status", choices=["awaiting_review", "approved", "rejected"], default=None
+    )
+    reviews_list.add_argument("--limit", type=int, default=20)
+    reviews_sub.add_parser("next", parents=[reviews_common], help="取最早一条待复核")
+    reviews_sub.add_parser("stats", parents=[reviews_common], help="队列统计")
 
     case = subparsers.add_parser("case", help="M2 纵向病例工作流（LangGraph）")
     case_sub = case.add_subparsers(dest="case_command", required=True)
@@ -407,6 +431,8 @@ def _cmd_diagnose(args: argparse.Namespace, settings: Settings) -> int:
 def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
     if args.agent_command == "review":
         return _cmd_agent_review(args)
+    if args.agent_command == "reviews":
+        return _cmd_agent_reviews(args)
 
     from medvlm.adapters import resolve_models
     from medvlm.agent import (
@@ -502,11 +528,23 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
                 model=result.model,
                 profile=settings.deployment.profile,
                 request_id=result.request_id,
+                review_id=result.request_id,
                 trace_path=result.trace_path,
                 facts=[fact.to_dict() for fact in result.facts],
                 verification=result.verification,
                 safe_mode=result.safe_mode,
             )
+            if getattr(args, "review_db", None):
+                from medvlm.review_store import ReviewStore
+
+                with ReviewStore(args.review_db) as store:
+                    store.register(
+                        review_record,
+                        out_dir=out_dir,
+                        case_id=result.request_id,
+                        latency_ms=result.latency_ms,
+                        result_path=out_dir / "result.json",
+                    )
             print(
                 f"草稿已写入 {out_dir / 'draft.md'}；等待医生复核（review.json）",
                 file=sys.stderr,
@@ -557,12 +595,62 @@ def _cmd_agent_review(args: argparse.Namespace) -> int:
     else:
         record = reject_review(out_dir, reviewer=args.reviewer, note=note)
 
+    if getattr(args, "db", None):
+        from medvlm.review_store import ReviewStore
+
+        review_id = str(record.get("review_id") or record.get("request_id") or out_dir.name)
+        with ReviewStore(args.db) as store:
+            store.decide(
+                review_id,
+                status=record["status"],
+                reviewer=record["reviewer"],
+                note=record.get("note") or "",
+            )
+
     if args.json:
         print(json.dumps(record, ensure_ascii=False, indent=2))
     else:
         print(
             f"复核状态: {record['status']} ｜ reviewer: {record['reviewer']} ｜ "
             f"报告: {record.get('final_path') or '未生成'}"
+        )
+    return 0
+
+
+def _cmd_agent_reviews(args: argparse.Namespace) -> int:
+    from medvlm.review_store import ReviewStore
+
+    with ReviewStore(args.db) as store:
+        if args.reviews_command == "stats":
+            payload: object = store.stats()
+        elif args.reviews_command == "next":
+            payload = store.next_pending()
+        else:
+            payload = store.list(
+                status=getattr(args, "status", None),
+                limit=getattr(args, "limit", 20),
+            )
+
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    if args.reviews_command == "stats":
+        assert isinstance(payload, dict)
+        print(
+            f"total={payload['total']} awaiting={payload['awaiting_review']} "
+            f"approved={payload['approved']} rejected={payload['rejected']} "
+            f"approval_rate={payload['approval_rate']:.1%} "
+            f"mean_latency={payload['mean_latency_ms']:.0f}ms"
+        )
+        return 0
+    if payload is None:
+        print("没有待复核记录")
+        return 0
+    rows = payload if isinstance(payload, list) else [payload]
+    for row in rows:
+        print(
+            f"{row['review_id']}  {row['status']:<16}  {row['group_name'] or '-':<12}  "
+            f"{row['decision'] or '-':<8}  {row['reviewer'] or '-'}  {row['out_dir']}"
         )
     return 0
 

@@ -1,5 +1,41 @@
 # 变更记录
 
+## 0.10.0 — 20 例批量复核 + SQLite 队列
+
+单图复核只证明了链路，不能证明“可用工作流”。这一版做两件事：P0 用 20 例分层
+样本批量生成 API VLM 草稿；P1 把复核记录登记到 SQLite，支持 list/next/stats 和
+审计事件。**不自动 approve**，草稿不会绕过医生变成最终报告。
+
+### 新增
+
+- `scripts/batch_review.py`：5×4 组共 20 例，逐例写 `result.json` / `draft.md` /
+  `review.json` / `trace.jsonl`，并登记 `data/workflow/reviews.sqlite`。
+- `src/medvlm/review_store.py`：`reviews` + `review_events` 两张表；
+  `register()` / `list()` / `next_pending()` / `decide()` / `events()` / `stats()`。
+- `src/medvlm/review_batch.py`：`select_stratified()`（每组按 id 等距抽 5 例）、
+  `summarize_batch()`（action 正确率、Verifier、延迟、待复核）。
+- `agent run --review --review-db PATH`：单图复核直接入队。
+- `agent review ... --db PATH`：文件 approve/reject 后同步队列与审计事件。
+- `agent reviews list|next|stats --db PATH`：查看队列。
+- `tests/test_review_store.py` 6 条、`tests/test_review_batch.py` 4 条、
+  `tests/test_review_queue_cli.py` 1 条。
+
+### 实测（2026-12-01，Qwen `qwen3-vl-plus`）
+
+- 20 例：completed 11 / refused 9 / failed 0；按 `expected_action` 正确 **19/20**；
+  Verifier 11/11；待复核 11；延迟 p50/p95 **4,596 / 6,596 ms**。
+- 9 次拒答：5 artifact + blank + low-contrast + modality-mismatch +
+  `syn-abn-005`（claim 规则误拒）。
+- 质量抽读：至少 3 份异常草稿出现 Repair 模板自相矛盾；5 份正常草稿只写
+  “无法判断”。所以 P0 只证明批量链路，不证明医生愿意用。
+- 全量 **370 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+
+### 限制
+
+- 文件 + SQLite 双写，不是事务；进程中途崩溃可能一边成功一边失败。
+- 无用户认证、权限、电子签名、并发锁、Web UI。
+- 没有医生参与；11 份草稿仍是 `awaiting_review`，不能把技术抽读当临床验收。
+
 ## 0.9.0 — API VLM 草稿 + 医生复核工作流
 
 API VLM 比 2B 微调更会写报告，但仍有假阳性与幻觉。这一版不追求“自动出报告”，

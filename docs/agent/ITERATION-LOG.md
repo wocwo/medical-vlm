@@ -36,6 +36,7 @@
 | 1,000 例微调 | 2026-12-01 | 0.8.2 | 160 例太少，正常模板占多数 | HF 镜像 1,000 例 800/100/100 + 200 步 | loss 1.6135；unique 1→8；**87/100 同一模板** | 加数据没解决坍缩，标签仍脏 |
 | 平衡 smoke | 2026-12-01 | 0.8.3 | 关键词把否定句算阳性 | 否定感知标签 + 英文 prompt + 160 例 80/80 平衡、50 步 | exact unique 16/16，但语义异常召回 **0/8** | 数据修对了，2B 仍学不会图文对应；不扩全量 |
 | API 草稿复核 | 2026-12-01 | 0.9.0 | API VLM 有幻觉，不能直接出报告 | `review.py` + `agent run --review` / `agent review`；草稿→医生 approve/reject | 359 tests；mock 与真实 Qwen 单例均跑通；报告仍只复述 ROI | 先把“人复核”做成不可绕过的工作流 |
+| 批量复核 | 2026-12-01 | 0.10.0 | 单例不能证明“可用工作流” | 20 例 P0 + SQLite 队列 + 审计事件 | 19/20 action 正确、0 failed、11 待复核；3 份异常草稿矛盾 | 技术链路可用，不等于医生愿意用 |
 
 ---
 
@@ -818,7 +819,7 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.9.0） | **359 passed, 2 skipped** |
+| 全量测试（0.10.0） | **370 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
@@ -828,6 +829,10 @@ quality 成功
 | claim 级校验 | 9 |
 | 否定感知标签 | 11 |
 | M5 草稿复核 | 10 |
+| M5 批量队列 | 11 |
+| P0 批量 | 20 例：11 completed / 9 refused / 0 failed；19/20 action 正确 |
+| P0 延迟 | p50/p95 4,596 / 6,596 ms |
+| 待医生复核 | 11 |
 | IU X-Ray 数据管线 | 6 |
 | 20 例 M2 批量 | 20/20 completed、attempts=1 |
 | 幂等重跑 | skipped=20 |
@@ -838,7 +843,7 @@ quality 成功
 | val 20 输出多样性 | base 18/20；adapter **1/20**（dominant 1.00） |
 | IU X-Ray 1,000 例 200 步 | loss 1.6135；75.9 min；峰值 3,183.7 MiB |
 | val 100 输出多样性 | base 81；adapter **8**（dominant 0.87） |
-| 当前版本 | 0.9.0 |
+| 当前版本 | 0.10.0 |
 
 ### 16.3 证据在哪
 
@@ -911,13 +916,13 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.9.0（API VLM 草稿 + 医生复核工作流）
-- 最后代码提交：0.8.3 `85d8988`；0.9.0 为当前未提交改动
-- 测试：359 passed, 2 skipped
-- 已验证：mock 的 `agent run --review` → `agent review --approve/--reject`；
-  真实 Qwen `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`
-- 下一步候选：换有效 Qwen key 跑真实单例；批量复核队列；数据库/权限/电子签名；
-  API 延迟/成本；FastAPI/Postgres/审计
+- 版本：0.10.0（20 例批量复核 + SQLite 队列）
+- 最后代码提交：0.9.0 `00ea727`；0.10.0 为当前未提交改动
+- 测试：370 passed, 2 skipped
+- 已验证：P0 20 例（11 completed / 9 refused / 0 failed，19/20 action 正确）；
+  真实 Qwen `qwen3-vl-plus` 单例与批量均跑通；11 条 awaiting_review 已入 SQLite
+- 下一步候选：医生逐份复核 11 份草稿；权限/电子签名/审核 UI；API 延迟/成本；
+  FastAPI/Postgres/审计
 
 ---
 
@@ -1884,3 +1889,62 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 > 系统就不生成 `report.md`；医生可以改稿、拒绝，所有动作留痕。我在真实
 > `qwen3-vl-plus` 上跑通了 completed → awaiting_review → approved，但报告仍只复述
 > ROI、鉴别诊断写“无法可靠判断”，所以我说“通路可用”，不说“报告可用”。
+
+---
+
+## 34. 2026-12-01 / 0.10.0 / 20 例批量复核 + SQLite 队列
+
+### 问题（现状证据）
+
+- 0.9.0 只有 1 例真实 smoke：能证明 HTTP 通路，不能证明“批量可用”。
+- 单图复核的 `review.json` 是文件，医生要批量处理时没有队列、状态查询和审计事件。
+- 真实 API 草稿仍有幻觉：`qwen3-vl-plus` 在 16 例里把侧位片写成“前纵隔肿块，
+  胸腺瘤/生殖细胞瘤/淋巴瘤”，假阳性不可接受。
+
+### 尝试
+
+1. P0：分层抽 20 例（abnormal/normal/artifact/adversarial 各 5），
+   `scripts/batch_review.py` 逐例跑 API VLM 草稿，不自动 approve。
+2. P1：`review_store.py` 用 SQLite 存 `reviews` + `review_events`；
+   `agent reviews list|next|stats` 查队列，`agent review --db` 复核时同步状态。
+3. 质量抽读 11 份草稿，记录“技术正确”与“报告可用”的差距。
+
+### 结果
+
+| 指标 | 结果 |
+| --- | ---: |
+| 20 例 completed / refused / failed | **11 / 9 / 0** |
+| 按 `expected_action` 正确 | **19/20（95%）** |
+| completed 的 Verifier 通过 | 11/11 |
+| 待复核 | 11 |
+| p50 / p95 | **4,596 / 6,596 ms** |
+
+- 9 次拒答：5 artifact + blank + low-contrast + modality + `syn-abn-005`
+  （claim 规则误拒）。
+- 质量抽读：`syn-abn-003/007` 出现 Repair 模板“与‘未见’的表述不一致”；
+  `syn-abn-009` 先写高密度又写“未获得明确所见”；5 份 normal 只写“无法判断”。
+- 新测试 11 条（store 6 + batch 4 + CLI 1），全量 **370 passed, 2 skipped**。
+
+### 取舍
+
+- **不自动 approve**：19/20 是 action 正确，不是报告正确；自动通过会把技术成功
+  伪装成临床可用。
+- **文件 + SQLite 双写**：文件保留草稿/最终稿原文，SQLite 只做索引与审计；
+  单机、可读、可 diff。代价是两份状态不是事务性的。
+- **先队列，不做 UI/权限**：医生工作台、电子签名、并发锁留到 P2；先把
+  “谁在什么时候基于哪份草稿改了什么”跑通。
+- **不用 M2 LangGraph 复核**：M2 绑定 manifest/checkpoint，适合纵向病例；
+  单图批量用文件状态机 + SQLite 更轻。
+
+### 面试一句
+
+> 我用 20 例证明了批量草稿和队列不是 demo：19/20 action 正确、0 failed、11 份
+> 待复核。但我也如实说，11 份里至少 3 份异常草稿自相矛盾、5 份正常草稿是空泛
+> 模板，所以我没有让它们自动变成最终报告，而是把复核做成 SQLite 队列与审计事件。
+> 技术链路可用，报告质量还不能说可用。
+
+### 下一步
+
+- 医生逐份复核 11 份草稿，记录修改类型（改结论/删幻觉/补鉴别/仅签字）；
+- 用复核结果反推 claim 规则与 Reporter prompt，而不是继续加数据；
+- 再做权限、电子签名、审核 UI 和 FastAPI/Postgres 服务化。
