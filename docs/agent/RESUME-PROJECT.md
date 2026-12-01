@@ -82,3 +82,50 @@
 > 项目包含有界 Agent 运行时、规则/LLM 双 Planner、claim 级 Verifier、FastAPI 复核台、
 > SQLite 队列与 379 个测试；也记录了 2B Planner、QLoRA、API VLM 的三组负结果，
 > 用来界定“什么能写、什么不能写”。
+
+## 9. 参考高星简历仓库后的改写版
+
+参考对象：
+
+- [geekcompany/ResumeSample](https://github.com/geekcompany/ResumeSample)：约 2.8 万星的中文程序员简历模板；
+- [salomonelli/best-resume-ever](https://github.com/salomonelli/best-resume-ever)：高星简历排版模板；
+- [resumejob/awesome-resume](https://github.com/resumejob/awesome-resume)：简历写法/样例索引；
+- [youngyangyang04/Markdown-Resume-Template](https://github.com/youngyangyang04/Markdown-Resume-Template)：Markdown 简历模板。
+
+这些仓库共同点不是“技术名词多”，而是：
+
+1. **一页、短句、动词开头**：设计 / 实现 / 定位 / 验证 / 优化，不写“负责/参与/精通”。
+2. **项目名 + 角色 + 技术栈占一行**，正文 3–4 条 bullet，不写成段落。
+3. **一条 bullet 只讲一个动作**：方法 → 结果 → 数字；技术栈不塞进每条。
+4. **数字可核验**：测试数、延迟、样本数、通过率；没有数字的形容词删掉。
+5. **不写自我评价**：“学习能力强/抗压”这类内容占空间，面试官不看。
+6. **负结果不放进简历主 bullet**，留到面试讲；简历只写“因此保留 RulePlanner 默认”。
+
+按这个标准，把主版压成 4 条：
+
+**医学影像 Agent 复核工作流** ｜ 个人项目 ｜ Python / FastAPI / LangGraph / Qwen-VL
+
+- 设计有界工具循环替代固定流水线（质量门 → ROI 测量 → RAG → 危险信号 → 报告），加入步数/工具/超时预算与 JSONL trace；379 个测试覆盖状态机、预算、CLI 与 API。
+- 设计 claim 级证据校验，拦截“低密度数值写成高密度/出血”、ROI 数值错配、引用不存在 ROI；40 例配对评测中异常保留 13/14，pipeline 10/14（p=0.25，样本不足）。
+- 实现 API VLM 草稿 → 人工复核状态机与 SQLite 队列；20 例批量 19/20 按预期动作处置、0 failed、11 条待复核；真实 Qwen3-VL 单例 4 步 4.4 s。
+- 搭建 FastAPI `/pilot` 复核台（影像、草稿、改稿、approve/reject、reviewer/时间审计）；9 条 UI 测试；用评测确认 2B Planner 直接决策仅 64.0%，保留 RulePlanner 默认。
+
+如果版面只够两行：
+
+> 医学影像 Agent 复核工作流：有界工具循环 + claim 级校验 + 人工复核状态机 + FastAPI 复核台；379 tests，20 例 19/20 按预期动作处置，真实 Qwen3-VL 单例 4.4 s。
+>
+> 技术栈：Python / FastAPI / SQLite / LangGraph / Qwen2-VL / Qwen3-VL / PEFT / QLoRA / pytest。
+
+### 改写前后的差别
+
+| 改写前 | 改写后 |
+| --- | --- |
+| 一条 bullet 塞 3 个技术点 + 2 个数字 | 一条只讲一个动作，数字放结尾 |
+| “从 0 到 1 构建”开头 | “设计/实现”开头，直接说做了什么 |
+| 把“p=0.25、样本不足”写成括号长注 | 保留简短口径，详细解释留面试 |
+| 技术栈重复出现在每条 | 技术栈单独一行 |
+| 负结果占一条 bullet | 只留“保留 RulePlanner 默认”，负结果留面试 |
+
+> 高星模板主要解决“排版和信息密度”，不证明内容一定适合算法岗；
+> 投 Algorithm/Agent 岗时，优先保留“评测、状态机、失败分析”，少写纯前端/页面细节。
+
