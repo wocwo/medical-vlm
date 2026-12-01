@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-338%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-349%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 338 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 349 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -354,7 +354,7 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 尚未做：API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
 `tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
-## Reporter 微调 smoke（0.8.0–0.8.2）
+## Reporter 微调 smoke（0.8.0–0.8.3）
 
 头 CT + 报告的公开数据没有可用替代：HEADLINE 已关闭，CQ500/RSNA 只有标签。
 为了不让项目停在“等数据”，先用公开的 **IU X-Ray/Open-i 胸片报告** 验证 QLoRA 管线：
@@ -378,6 +378,17 @@ python scripts/train_iu_xray_qlora.py --data-dir data/iu_xray_hf \
 python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_hf --limit 100 \
   --adapter outputs/iu_xray_hf_qlora_1000_200/adapter \
   --out outputs/iu_xray_hf_eval_1000_200
+
+# 0.8.3：否定感知标签 + 160 例平衡 smoke
+# 数据构建需要 pyarrow；本机用 D:\Anaconda\python.exe + PYTHONPATH=src，训练仍用 venv
+python scripts/prepare_iu_xray_en.py --max-samples 160 \
+  --out data/iu_xray_en_smoke --audit-out reports/iu_xray_en_smoke_audit.csv
+python scripts/train_iu_xray_qlora.py --data-dir data/iu_xray_en_smoke \
+  --max-steps 50 --limit 128 --learning-rate 2e-5 \
+  --output-dir outputs/iu_xray_en_smoke_qlora_50
+python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_en_smoke \
+  --limit 16 --adapter outputs/iu_xray_en_smoke_qlora_50/adapter \
+  --out outputs/iu_xray_en_smoke_eval_16
 ```
 
 实测：可训练参数 8,716,288 / 2,136,248,320 = **0.408%**。
@@ -388,8 +399,15 @@ python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_hf --limit 10
 - 800 train / 100 val，200 步：`train_loss` **1.6135**、**75.9 min**、峰值 3,183.7 MiB；
   val 100 的 BLEU/ROUGE 0.0259/0.0519→0.1852/0.3628，unique 从 81 升到 **8**，
   但 **87/100 仍是同一句正常模板**，参考报告里的异常所见仍被写成“clear”。
-- 结论：数据扩 5 倍没有解决模式坍缩；1,000 例的异常/正常标签还是关键词初筛，
-  未排除否定句。下一步先做否定感知标签 + 更低 lr，不再单纯加步数。
+- 0.8.3 先修标签：2,020 行从旧关键词的 1,803/217 改为 **1,459 normal / 541
+  abnormal / 20 uncertain**；`no pleural effusion`/`no definite` 不再算阳性。
+  再做 160 例 80/80 平衡 smoke（128/16/16）、英文 prompt、50 步 lr 2e-5：
+  `train_loss` **2.9758**、**17.0 min**、峰值 3,156.1 MiB；val 16 的 BLEU
+  0.0386→0.0508、ROUGE 0.1801→0.2155、unique 16/16，但语义异常召回
+  **0/8**（base 2/8），8 个异常参考全部输出正常模板。
+- 结论：数据标签和语言统一是有效修复，但 exact unique 会被表面多样性骗过；
+  这次 smoke 不支持扩全量 1,000，也不支持继续加步数。下一步先做 30 条人工审计
+  与“生成→标签器→异常召回”门线，或换更强 Reporter / API Reporter。
 
 完整方法、三个环境坑（torch DLL、图像 token 爆炸、gradient checkpointing 丢图）、
 两次负结果与限制见 [M4-FINETUNE-SMOKE.md](docs/agent/M4-FINETUNE-SMOKE.md)。
@@ -518,10 +536,11 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 **0.7.2 完成报告输出卫生**：清洗提示词/工具事实泄漏，不改变指标，也不等于报告正确。
 **0.7.3 补 claim 级证据校验**：低密度/低 HU 不能写成出血，ROI 数值必须归属正确；
 失败转 safe_mode，只覆盖 ROI 能证明的断言。
-**0.8.0–0.8.2 完成 Reporter QLoRA 管线与两次负结果**：IU X-Ray 200 例、
+**0.8.0–0.8.3 完成 Reporter QLoRA 管线与三次负结果**：IU X-Ray 200 例、
 Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；160 例 200 步后 20/20 例同一模板。
-扩到 1,000 例（800/100/100）后 unique 只从 1 升到 8，仍有 87/100 是同一模板——
-数据量没有解决模式坍缩，下一步先修否定感知标签与多样性门线。
+扩到 1,000 例（800/100/100）后 unique 只从 1 升到 8，仍有 87/100 是同一模板。
+0.8.3 先修否定感知标签与英文 prompt，再做 160 例 80/80 平衡 smoke：exact unique
+16/16，但语义异常召回 0/8——数据修对了，2B 仍没学会图文对应；不再扩全量。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -531,7 +550,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.2 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.3 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 

@@ -1,5 +1,48 @@
 # 变更记录
 
+## 0.8.3 — 否定感知标签、英文 prompt 与 160 例平衡 smoke
+
+0.8.2 的 1,000 例“783 阳性 + 217 正常”是关键词初筛，`no pleural effusion`
+被当成阳性，训练集实际偏正常。这一版先修数据，再做 160 例平衡 smoke；结论是
+**数据修对了，但 50 步 2B adapter 仍对 8 个异常参考全部输出正常**，不支持扩全量。
+
+### 新增
+
+- `src/medvlm/training/labels.py`：`classify_report()` 区分正常/异常/不确定，
+  `no definite` 是否定，`could be`/`may be` 是不确定，`history of` 不算当前所见；
+  `template_hash()` 用于模板去重。
+- `scripts/prepare_iu_xray_en.py`：从 HF parquet 构建 160 例平衡 smoke
+  （80 abnormal + 80 normal，128/16/16，模板上限 8/类），输出 audit CSV。
+- `tests/test_labels.py` 11 条：否定、阳性、`cannot exclude`、`no definite`、
+  `could be`、`history of`、`absent`、模板 hash 等。
+
+### 修复
+
+- `src/medvlm/training/iu_xray.py`：prompt 统一为英文
+  `Generate a radiology report for this chest radiograph. Use two sections: Findings and Impression.`；
+  `format_report()` 输出 `Findings:` / `Impression:`，不再中文 prompt + 英文正文。
+- `scripts/evaluate_iu_xray_adapter.py` 的 fallback prompt 同步英文。
+
+### 实测
+
+- 2,020 行重新标注：**normal 1,459 / abnormal 541 / uncertain 20**；旧关键词口径
+  为 1,803 阳性 / 217 正常，差额主要是否定句假阳性。
+- smoke：160 例，train 128 / val 16 / test 16，80/80 平衡。
+- 50 步、lr 2e-5、128 训练样本：`train_loss` **2.9758**；耗时 **1,017.4 s**；
+  CUDA 峰值 **3,156.1 MiB**；adapter 33.3 MiB。
+- val 16：BLEU 0.0386→0.0508；ROUGE-L 0.1801→0.2155；entity recall
+  0.8472→0.8298；unique 16/16；dominant share 0.0625。
+- **语义门线**：base abnormal recall 0.25（2 TP / 2 FP / 6 FN / 6 TN）；
+  adapter **0.00**（0 TP / 0 FP / 8 FN / 8 TN）。exact unique 没有崩，但 8 个
+  异常参考全部输出正常模板，说明只看 unique 会被表面多样性骗过。
+
+### 限制
+
+- 仍是胸片，不是头 CT；标签器只是规则初筛，不是临床真值。
+- 50 步、128 训练样本不足以证明“2B 完全学不会”，但足以证明当前配方不能扩全量。
+- 不再继续加步数/数据量；下一步先做 30 条人工审计与“生成→标签器→异常召回”门线，
+  或换更强 Reporter / API Reporter。
+
 ## 0.8.2 — IU X-Ray 扩到 1,000 例：多样性仍不足
 
 0.8.1 的 200 步只用了 160 个训练 study，且 20/20 输出同一模板。这一版把数据扩到

@@ -34,7 +34,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-PROMPT = "请根据这张胸片生成一份放射科报告，包含影像所见和印象。"
+PROMPT = (
+    "Generate a radiology report for this chest radiograph. "
+    "Use two sections: Findings and Impression."
+)
 DATASET_REF = "raddar/chest-xrays-indiana-university"
 IMAGE_SUBDIR = Path("images") / "images_normalized"
 TEXT_PLACEHOLDER = "[REDACTED]"
@@ -93,9 +96,9 @@ def clean_text(value: str | None) -> str:
 def format_report(findings: str, impression: str) -> str:
     blocks: list[str] = []
     if findings:
-        blocks.append(f"影像所见：\n{findings}")
+        blocks.append(f"Findings:\n{findings}")
     if impression:
-        blocks.append(f"印象：\n{impression}")
+        blocks.append(f"Impression:\n{impression}")
     return "\n\n".join(blocks)
 
 

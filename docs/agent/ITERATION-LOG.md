@@ -34,6 +34,7 @@
 | 微调 smoke | 2026-12-01 | 0.8.0 | HEADLINE 关闭，没有头 CT + 报告公开数据 | IU X-Ray 200 例 + Qwen3-VL-2B 4bit QLoRA | 338 tests；3 步 loss 2.41；峰值 3.3 GB；adapter 可加载 | 先证明管线，不冒充医学能力 |
 | 200 步微调 | 2026-12-01 | 0.8.1 | 3 步不能回答“多跑会不会变好” | 200 步 + base/adapter val 20 + 输出多样性 | loss 1.2464；BLEU/ROUGE 上升；adapter **20/20 同一模板** | 模式坍缩，负结果 |
 | 1,000 例微调 | 2026-12-01 | 0.8.2 | 160 例太少，正常模板占多数 | HF 镜像 1,000 例 800/100/100 + 200 步 | loss 1.6135；unique 1→8；**87/100 同一模板** | 加数据没解决坍缩，标签仍脏 |
+| 平衡 smoke | 2026-12-01 | 0.8.3 | 关键词把否定句算阳性 | 否定感知标签 + 英文 prompt + 160 例 80/80 平衡、50 步 | exact unique 16/16，但语义异常召回 **0/8** | 数据修对了，2B 仍学不会图文对应；不扩全量 |
 
 ---
 
@@ -807,12 +808,16 @@ quality 成功
 | 1,000 例 QLoRA unique | base 81 / adapter **8** | val 100 |
 | 1,000 例 QLoRA dominant | 0.13 → **0.87** | 87/100 同一模板 |
 | 1,000 例 QLoRA loss | **1.6135** | 200 步，800 train |
+| 平衡 smoke 标签 | 1,459 normal / 541 abnormal / 20 uncertain | 2,020 行 |
+| 平衡 smoke 数据 | 160 例，80/80；128/16/16 | 模板上限 8/类 |
+| 平衡 smoke loss | **2.9758** | 50 步，lr 2e-5，128 train |
+| 平衡 smoke 语义召回 | base 2/8；adapter **0/8** | exact unique 16/16 但全正常 |
 
 ### 16.2 工程
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.8.2） | **338 passed, 2 skipped** |
+| 全量测试（0.8.3） | **349 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
@@ -820,6 +825,8 @@ quality 成功
 | M4 部署/适配器 | 16 |
 | 报告卫生回归 | 2 |
 | claim 级校验 | 9 |
+| 否定感知标签 | 11 |
+| IU X-Ray 数据管线 | 6 |
 | 20 例 M2 批量 | 20/20 completed、attempts=1 |
 | 幂等重跑 | skipped=20 |
 | 崩溃恢复 | failed → completed，attempts=1 |
@@ -902,11 +909,11 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.8.2（IU X-Ray 1,000 例 QLoRA 仍模式坍缩；CT-RATE WIP 已清理）
-- 最后代码提交：0.8.2 `599a2cc`；上一版 0.8.1 `98d3854`
-- 测试：338 passed, 2 skipped
-- 下一步候选：否定感知标签 + 输出多样性门线；API 延迟/成本；
-  Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
+- 版本：0.8.3（否定感知标签 + 英文 prompt + 160 例平衡 smoke；语义异常召回 0/8）
+- 最后代码提交：0.8.2 `599a2cc`；0.8.3 为当前未提交改动
+- 测试：349 passed, 2 skipped
+- 下一步候选：先审计 30 条异常图文对，再加“生成→标签器→异常召回”门线；
+  若仍失败，换更强 Reporter/API Reporter；API 延迟/成本；FastAPI/Postgres/审计
 
 ---
 
@@ -1646,3 +1653,54 @@ git grep -n "ct_rate\|CT-RATE" -- . ':!docs/agent/ITERATION-LOG.md' ...
 > CT-RATE 那条线我写到一半发现它是 gated，没有 token 连报告 CSV 都拿不到；我没有把
 > 半成品留在仓库里，而是删掉代码和数据，只保留“为什么放弃”的记录。能跑通的 IU X-Ray
 > 管线和这条失败路线分开，避免面试时把未验证的东西说成能力。
+
+---
+
+## 30. 2026-12-01 / 0.8.3 / 否定感知标签与 160 例平衡 smoke
+
+### 问题（现状证据）
+
+0.8.2 的 1,000 例是用关键词筛“异常”：旧口径 **1,803 阳性 / 217 正常**，但
+`no pleural effusion` 这类否定句也被算成阳性。用否定感知标签器重标 2,020 行后，
+真实分布是 **normal 1,459 / abnormal 541 / uncertain 20**。所以 1,000 例里大量
+“异常”其实是正常报告，模型学正常模板并不奇怪。
+
+### 尝试
+
+- 新增 `src/medvlm/training/labels.py`：区分阳性/否定/不确定/非当前；`no definite`
+  是否定，`could be`/`may be` 是不确定，`history of` 不算当前所见。
+- prompt 统一为英文，报告输出 `Findings:` / `Impression:`；不再中文 prompt + 英文正文。
+- `scripts/prepare_iu_xray_en.py` 构建 160 例平衡 smoke：80 abnormal + 80 normal，
+  train 128 / val 16 / test 16，模板上限 8/类，并输出 audit CSV。
+- 50 步、lr 2e-5、128 train，Qwen3-VL-2B 4bit + LoRA r=8。
+
+### 结果（可复现）
+
+| 项 | 结果 |
+| --- | ---: |
+| 标签分布（2,020 行） | 1,459 normal / 541 abnormal / 20 uncertain |
+| smoke | 160 例，80/80；128/16/16 |
+| train_loss | **2.9758** |
+| 耗时 / CUDA 峰值 | **1,017.4 s** / **3,156.1 MiB** |
+| BLEU | 0.0386 → **0.0508** |
+| ROUGE-L | 0.1801 → **0.2155** |
+| entity recall | 0.8472 → 0.8298 |
+| exact unique | 16/16 → 16/16 |
+| 语义异常召回 | base 2/8 → adapter **0/8** |
+
+adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有不同，所以 exact unique
+仍是 16/16。**只看 unique 会被表面多样性骗过。**
+
+### 取舍
+
+- **不扩全量 1,000**：标签修对了，但 50 步 2B 仍没有图文对应；扩数据只会重复负结果。
+- **不继续加步数**：三次实验（160/1,000/160 平衡）都指向模型学正常模板；先换门线。
+- **保留这次 smoke**：它证明数据管线可复现，也证明“exact diversity”不是充分指标。
+- **下一步**：先人工审计 30 条异常图文对；加“生成→标签器→异常召回/正常特异度”
+  门线；若仍失败，换更强 Reporter/API Reporter，而不是在 4 GB 上继续调 2B。
+
+### 面试一句
+
+> 我第三次没有直接加数据，而是先修标签：旧口径 1,803 阳性，否定感知后只有 541 个
+> 真异常。再做 160 例 80/80 平衡 smoke，exact unique 16/16，但语义异常召回 0/8。
+> 所以我停在扩全量之前——这次不是“数据不够”，是 2B + 当前配方还学不会图文对应。

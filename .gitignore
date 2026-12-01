@@ -40,6 +40,7 @@ data/index/
 data/workflow/
 data/iu_xray/
 data/iu_xray_hf/
+data/iu_xray_en_smoke/
 reports/
 
 # 训练输出

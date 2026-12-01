@@ -1,4 +1,4 @@
-# IU X-Ray 单卡 QLoRA smoke（0.8.0–0.8.2）
+# IU X-Ray 单卡 QLoRA smoke（0.8.0–0.8.3）
 
 > 目的：证明“公开胸片 + 报告 → Qwen3-VL-2B 4bit QLoRA → 可加载 adapter”的
 > 数据与训练管线能跑通。**不是**医学质量实验，不能拿 3 步或 200 步 loss 说模型学会了写报告。
@@ -216,38 +216,103 @@ the heart and lungs have   in the interval both lungs are clear and expanded hea
 “no pleural effusion”这类否定句，所以实际多数仍是正常报告；这会让模型更容易
 学到正常模板。下一轮必须先做否定感知的标签，再比较数据量/步数，否则仍是不公平实验。
 
+### 4.3 160 例平衡 smoke：标签修好了，但模型仍然全正常
+
+先修数据，再跑小实验，避免继续在“783 个假阳性”上做不公平比较。
+
+**标签器**（`src/medvlm/training/labels.py`）把句子分为：
+
+- 阳性：`small left pleural effusion is present`；
+- 否定：`no pleural effusion`、`no definite effusion`；
+- 不确定：`cannot exclude pneumonia`、`could be secondary to a small effusion`；
+- 非当前：`history of pneumonia`。
+
+在 HF 的 2,020 行上，新标签器得到 **normal 1,459 / abnormal 541 / uncertain 20**；
+旧关键词口径是 **1,803 阳性 / 217 正常**。两者差距就是 `no pleural effusion`
+这类否定句造成的假阳性，也是上一轮 1,000 例训练集实际偏正常的原因。
+
+**smoke 数据**：
+
+- 160 例：80 abnormal + 80 normal；模板上限 8/类；
+- train 128 / val 16 / test 16，每 split 各 50%；
+- 英文 prompt：`Generate a radiology report for this chest radiograph. Use two sections: Findings and Impression.`；
+- 报告输出 `Findings:` / `Impression:`；不再中文 prompt + 英文正文混写。
+
+**50 步训练**（`outputs/iu_xray_en_smoke_qlora_50`）：
+
+| 项 | 结果 |
+| --- | ---: |
+| steps / epoch | 50 / 1.56 |
+| examples | 128 |
+| lr | 2e-5 |
+| train_loss | **2.9758** |
+| 耗时 | **1,017.4 s（17.0 min）**，约 20.3 s/step |
+| CUDA 峰值 | **3,156.1 MiB** |
+| adapter | 34,922,600 bytes（33.3 MiB） |
+
+**val 16 词面指标**：
+
+| 指标 | base | adapter |
+| --- | ---: | ---: |
+| BLEU | 0.0386 | 0.0508 |
+| ROUGE-L | 0.1801 | 0.2155 |
+| anatomy recall | 0.7188 | 0.6146 |
+| findings recall | 0.8229 | 0.8750 |
+| disease recall | 1.0000 | 1.0000 |
+| entity recall macro | 0.8472 | 0.8298 |
+| length ratio | 2.7641 | 2.7032 |
+| unique | 16/16 | 16/16 |
+| dominant share | 0.0625 | 0.0625 |
+
+词面和 exact-string 多样性都“没崩”，但把生成结果再送进同一个标签器后：
+
+| 语义门线 | base | adapter |
+| --- | ---: | ---: |
+| abnormal TP / FP / FN / TN | 2 / 2 / 6 / 6 | **0 / 0 / 8 / 8** |
+| abnormal recall | 0.25 | **0.00** |
+| normal specificity | 0.75 | **1.00** |
+
+adapter 对 8 个异常参考病例全部输出“正常”模板，只是每次句式略有不同，
+所以 exact unique 仍是 16/16。**这说明只看 `unique` 会被表面多样性骗过，
+必须加“生成报告 → 标签器 → 异常召回”的语义门线。**
+
+结论：数据标签和语言统一是有效修复，但 50 步 2B adapter 仍没有学会图文对应；
+这次 smoke 不支持扩到全量 1,000，也不支持继续加步数。
+
 ## 5. 结论与边界
 
 **已经证明：**
 
-- IU X-Ray 元数据 → frontal 过滤 → 200 例 study-level 切分 → JSONL/manifest；
+- IU X-Ray 元数据 → frontal 过滤 → JSONL/manifest 的管线可复现；
+- 否定感知标签器能把 2,020 行分成 1,459 normal / 541 abnormal / 20 uncertain，
+  不再把 `no pleural effusion` 当阳性；
 - Qwen3-VL-2B 4bit 在 4 GB 卡上能完成前向、反传、LoRA 更新；
-- LoRA adapter 能保存、重新加载并生成中文报告；
-- 峰值 3,294 MiB，仍有余量，但 4 GB 卡不适合更长输出/更大图。
+- 英文 prompt + `Findings/Impression` 输出已统一，adapter 可保存/重载；
+- 160 例平衡 smoke 的 exact-string 多样性没有崩（16/16），但语义异常召回仍是 0。
 
 **没有证明：**
 
-- 报告质量提升：160 例时 20/20 同一模板；1,000 例时 87/100 同一模板、只有 8 种；
+- 报告质量提升：160 例 200 步 20/20 同一模板；1,000 例 87/100 同一模板、只有 8 种；
+- 50 步平衡 smoke 的异常识别：8 个异常参考全部输出正常，异常召回 **0/8**；
 - 头 CT 能力（数据是胸片）；
 - 临床可用性（无医生盲评、无外部测试）；
-- “数据扩到 1,000 就能解决坍缩”（本次证明不能）；
-- 1,000 例的异常/正常标签质量（关键词初筛未排除否定句）。
+- 2B + QLoRA 能解决“看图写报告”的图文对应问题。
 
 ## 6. 下一步
 
-1. **不要再单纯加步数**：160 例和 1,000 例都坍缩；先修“否定感知的异常标签 +
-   输出多样性门线”，再比较 50/100/200 步与更低 lr（2e-5）。
-2. 重新抽样：排除 “no pleural effusion / no opacity” 这类否定句后再分层；当前
-   1,000 例多数仍是正常报告，模型有充分理由学正常模板。
-3. 统一报告语言：中文 prompt + 英文报告会让模型混写；要么全英文，要么翻译对照。
-4. 加 `--resume`/seed/早停；4 GB 卡先固定 `max_length=1024`、图像 65k 像素。
-5. 如果修完仍坍缩，不要再加步数；优先换更强 Reporter 或 API Reporter。
-6. 真实头 CT 报告仍只能走医院数据；IU X-Ray 只作为管线与失败模式证据。
+1. **不要扩到全量 1,000，也不要单纯加步数**：三次实验都指向“模型学正常模板”。
+2. 先审计这 160 例：逐条看图像与报告是否配对，抽 30 条异常做人工核对；标签器
+   只是初筛，不是临床真值。
+3. 把“生成报告 → 标签器 → 异常召回 / 正常特异度”做成固定门线；exact unique
+   只能当辅助，不能单独作为成功标准。
+4. 如果还要继续微调，优先换更强 Reporter（3B/7B 或 API Reporter），而不是在
+   4 GB 卡上继续调 2B；同时保留 IU X-Ray 作为管线与失败模式证据。
+5. 真实头 CT 报告仍只能走医院数据；IU X-Ray 不能冒充头 CT 能力。
 
 ## 7. 面试一句话
 
-> 我没有停在“找数据”，而是先用公开的 IU X-Ray 把 QLoRA 管线跑通：4 GB 卡、
-> Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.2–3.3 GB、adapter 可加载。
-> 160 例 200 步后 20/20 例输出同一份正常模板；扩到 1,000 例后 unique 只从
-> 1 升到 8，仍有 87/100 是同一模板。这是两次模式坍缩负结果，也让我把
-> “输出多样性 + 否定感知的异常标签”放进了微调门线。
+> 我没有停在“找数据”，而是先用公开 IU X-Ray 把 QLoRA 管线跑通：4 GB 卡、
+> Qwen3-VL-2B 4bit、0.408% 可训练参数、adapter 可加载。第一次 160 例 200 步
+> 20/20 同一模板；第二次 1,000 例 87/100 同一模板；第三次我先修否定感知标签、
+> 英文 prompt 和 80/80 平衡采样，50 步后 exact unique 16/16，但语义异常召回
+> 仍是 0/8。所以我停在全量之前，把“语义异常召回”而不是 BLEU 当成了门线。

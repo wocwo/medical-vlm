@@ -37,7 +37,11 @@ def _generate(model: Any, processor: Any, record: dict[str, Any], max_new_tokens
     from PIL import Image
 
     image = Image.open(str(record["image"])).convert("RGB")
-    prompt = str(record.get("prompt") or "请根据这张胸片写一份放射科报告。")
+    prompt = str(
+        record.get("prompt")
+        or "Generate a radiology report for this chest radiograph. "
+        "Use two sections: Findings and Impression."
+    )
     messages = [
         {
             "role": "user",

@@ -50,8 +50,8 @@ def test_clean_text_removes_deid_placeholder_and_whitespace() -> None:
 
 
 def test_format_report_omits_empty_sections() -> None:
-    assert format_report("normal", "") == "影像所见：\nnormal"
-    assert format_report("", "normal") == "印象：\nnormal"
+    assert format_report("normal", "") == "Findings:\nnormal"
+    assert format_report("", "normal") == "Impression:\nnormal"
     assert format_report("", "") == ""
 
 
@@ -79,8 +79,8 @@ def test_build_samples_prefers_frontal_and_skips_missing(tmp_path: Path) -> None
     assert [sample.uid for sample in samples] == ["1", "2"]
     assert samples[0].image.name == "1_frontal.png"
     assert samples[0].projection == "Frontal"
-    assert "影像所见" in samples[0].report
-    assert "印象" in samples[0].report
+    assert "Findings" in samples[0].report
+    assert "Impression" in samples[0].report
 
 
 def test_split_samples_is_deterministic_and_disjoint() -> None:
@@ -115,7 +115,7 @@ def test_write_dataset_records_study_level_split_and_counts(tmp_path: Path) -> N
             image=tmp_path / f"{index}.png",
             findings="normal",
             impression="normal",
-            report="影像所见：\nnormal",
+            report="Findings:\nnormal",
             projection="Frontal",
         )
         for index in range(10)
@@ -126,7 +126,7 @@ def test_write_dataset_records_study_level_split_and_counts(tmp_path: Path) -> N
     assert len(manifest["missing_images"]) == 10
     record = json.loads((tmp_path / "out" / "train.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert record["messages"][0]["content"].startswith("<image>")
-    assert record["answer"] == "影像所见：\nnormal"
+    assert record["answer"] == "Findings:\nnormal"
     info = json.loads((tmp_path / "out" / "dataset_info.json").read_text(encoding="utf-8"))
     assert info["medvlm_iu_train"]["formatting"] == "sharegpt"
 
