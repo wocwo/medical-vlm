@@ -1759,3 +1759,60 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 > 2B 做 abnormal/normal 二分类，只有 4/8 异常、5/8 正常。10 步 adapter 1/8，50 步
 > 反而 0/8。结论是“2B 有弱视觉信号，但当前配方把它推向了正常模板”，所以停止加步数，
 > 转去换更强 Reporter，而不是继续调一个看不见异常的小模型。
+
+---
+
+## 32. 2026-12-01 / 0.8.3 后 / API VLM Reporter 16 例探测
+
+### 问题（现状证据）
+
+2B 本地 Reporter 的异常召回只有 base 2/8、adapter 0/8；继续调 2B 的收益已经被三次
+实验否定。需要回答：换成 API VLM，报告质量和异常召回是否真的更好？
+
+### 尝试
+
+- 使用 Qwen OpenAI-compatible 端点：
+  `https://maas.qianwenaiapi.com/compatible-mode/v1`；
+  同一批 val 16 例、同一英文 prompt、`max_new_tokens=180`、`temperature=0`。
+- 两个候选：
+  - `qwen3-vl-plus`：专用视觉模型；
+  - `qwen3.8-max`：更保守的通用多模态模型。
+- 评估仍用 `medvlm.evaluate.metrics.batch_evaluate` + `classify_report` 语义标签；
+  输出在 `outputs/iu_xray_en_smoke_api_eval/`，脚本 `reports/eval_api_reporter.py`
+  （`reports/` 被忽略，不提交）。
+
+### 结果（16 例 val）
+
+| 模型 | BLEU | ROUGE-L | entity recall | 语义 TP/FN/TN/FP | 异常召回 | 正常特异度 | unique |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 本地 base 2B | 0.0386 | 0.1801 | 0.8472 | 2/6/6/2 | 2/8 | 6/8 | 16/16 |
+| `qwen3.8-max` | 0.0444 | 0.1826 | 0.8542 | 2/6/6/2 | 2/8 | 6/8 | 16/16 |
+| `qwen3-vl-plus` | 0.0362 | 0.1563 | 0.8368 | **6/2/4/4** | **6/8** | 4/8 | 16/16 |
+
+- `qwen3-vl-plus` 确实更能抓到异常（6/8），但正常例上有 4 个假阳性；
+  报告更长、更“像放射科报告”，但会把轻度肺纹理/心影说成 cardiomegaly、
+  pulmonary venous hypertension 等。
+- `qwen3.8-max` 很保守，异常召回和本地 base 一样只有 2/8；它更像“正常模板 + 少量描述”。
+- **严重个例**：`iu_hfval00561` 是侧位片，参考是 mild cardiomegaly + hiatal hernia；
+  `qwen3-vl-plus` 写成“large anterior mediastinal mass, consistent with thymoma /
+  germ cell tumor / lymphoma”。这是明显幻觉，不能仅凭 6/8 召回就认为它更好。
+- 两个 API 模型的 exact unique 都是 16/16，没有 2B adapter 的模板坍缩；
+  但“多样性”不等于“正确性”。
+
+### 取舍
+
+- **不把 API VLM 直接接成生产 Reporter**：敏感度提高的代价是假阳性和严重幻觉；
+  当前 16 例不足以证明安全。
+- **可以作为 draft-only**：生成草稿 + 医生复核，符合医院“AI 不单独出报告”的边界；
+  但不能把它的报告直接返回给用户。
+- **不只看 BLEU/ROUGE**：`qwen3.8-max` 的 BLEU 更高，但异常召回只有 2/8；
+  `qwen3-vl-plus` 的 BLEU 更低，却抓到 6/8。指标必须和语义召回、人工审计一起看。
+- **下一步**：扩大到 100 例、加入“严重幻觉/假阳性”人工审计；如果 API VLM 仍出现
+  mass/thymoma 这类无根据断言，就只能做检索/结构化提示，或换更强的专用医学 VLM。
+
+### 面试一句
+
+> 我用同一批 16 例把 API VLM 和本地 2B 放在一起比：`qwen3-vl-plus` 异常召回从 2/8
+> 提到 6/8，但正常例假阳性 4/8，还把一例侧位片写成“前纵隔大肿块、胸腺瘤”。所以
+> 我没有因为召回变高就接生产——医院场景里，漏诊和幻觉都要算错误，API VLM 目前只能
+> 做草稿，必须医生复核。
