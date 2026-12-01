@@ -35,7 +35,7 @@
 | 200 步微调 | 2026-12-01 | 0.8.1 | 3 步不能回答“多跑会不会变好” | 200 步 + base/adapter val 20 + 输出多样性 | loss 1.2464；BLEU/ROUGE 上升；adapter **20/20 同一模板** | 模式坍缩，负结果 |
 | 1,000 例微调 | 2026-12-01 | 0.8.2 | 160 例太少，正常模板占多数 | HF 镜像 1,000 例 800/100/100 + 200 步 | loss 1.6135；unique 1→8；**87/100 同一模板** | 加数据没解决坍缩，标签仍脏 |
 | 平衡 smoke | 2026-12-01 | 0.8.3 | 关键词把否定句算阳性 | 否定感知标签 + 英文 prompt + 160 例 80/80 平衡、50 步 | exact unique 16/16，但语义异常召回 **0/8** | 数据修对了，2B 仍学不会图文对应；不扩全量 |
-| API 草稿复核 | 2026-12-01 | 0.9.0 | API VLM 有幻觉，不能直接出报告 | `review.py` + `agent run --review` / `agent review`；草稿→医生 approve/reject | 359 tests；mock 流程跑通；真实 Qwen smoke **401**，未宣称验证 | 先把“人复核”做成不可绕过的工作流 |
+| API 草稿复核 | 2026-12-01 | 0.9.0 | API VLM 有幻觉，不能直接出报告 | `review.py` + `agent run --review` / `agent review`；草稿→医生 approve/reject | 359 tests；mock 与真实 Qwen 单例均跑通；报告仍只复述 ROI | 先把“人复核”做成不可绕过的工作流 |
 
 ---
 
@@ -915,7 +915,7 @@ quality 成功
 - 最后代码提交：0.8.3 `85d8988`；0.9.0 为当前未提交改动
 - 测试：359 passed, 2 skipped
 - 已验证：mock 的 `agent run --review` → `agent review --approve/--reject`；
-  真实 Qwen smoke 因 `HTTP 401 invalid_api_key` 未完成
+  真实 Qwen `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`
 - 下一步候选：换有效 Qwen key 跑真实单例；批量复核队列；数据库/权限/电子签名；
   API 延迟/成本；FastAPI/Postgres/审计
 
@@ -1853,14 +1853,18 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 | M5 复核测试 | 10 条 |
 | mock 单图 | `run --review` → `review.json` → `approve` → `report.md` |
 | reject | 不产生 `report.md`，保留 `draft.md` 与理由 |
-| 真实 Qwen smoke | **未完成**：`HTTP 401 invalid_api_key` |
+| 真实 Qwen 单图 | **completed → awaiting_review → approved**；4 步、4.4 s |
+| 真实报告质量 | 只有 ROI 数值与高密度描述；鉴别诊断写“无法可靠判断” |
 
-真实 smoke 的两个卡点：
+真实 smoke 的过程：
 
 1. 先用胸片 `iu_hf_00003.png`，被 CT 质量门以“对比度过低（std 0.248 < 0.30）”
    拒绝；没有为了跑通而放宽阈值，这是正确的安全行为。
-2. 换头颅 CT `syn-abn-001.png`，quality/measure/red_flags 成功，finalize 调 Qwen
-   返回 401；`$HOME\.medvlm_key` 不是该端点有效 key。没有伪造“真实 API 已跑通”。
+2. 换头颅 CT `syn-abn-001.png` + 有效 Qwen key：quality/measure/red_flags 成功，
+   finalize 调 `qwen3-vl-plus` 返回 completed；`verification.passed=true`；
+   草稿写入后由 `agent review --approve --reviewer "Dr. Chen"` 生成 `report.md`。
+3. 报告仍有明显局限：只复述 3 个 ROI 与最高 80 HU，鉴别诊断/建议都写
+   “无法可靠判断”。**API 通路已验证，报告质量没有。**
 
 ### 取舍
 
@@ -1871,10 +1875,12 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
   这样审计能回答“谁、什么时候、基于哪份草稿、改了什么”。
 - **不把“医生改稿”藏起来**：`review.json` 同时保存 `report`（AI 草稿）与
   `final_report`（医生最终版），差异可追溯。
-- **真实 API 未验证就写未验证**：测试通过只证明状态机；不能把 mock 当成 API 证据。
+- **“真实 API 跑通”只说明链路**：HTTP 200、状态机、approve 都通，不代表报告能
+  直接用于临床；报告仍偏模板化，必须医生复核。
 
 ### 面试一句
 
 > 我没让 API VLM 直接出报告，而是把它降级成草稿：`review.json` 不变成 approved，
-> 系统就不生成 `report.md`；医生可以改稿、拒绝，所有动作留痕。真实 Qwen key 那次
-> 是 401，我没把它包装成“跑通”，只把它记成未验证。
+> 系统就不生成 `report.md`；医生可以改稿、拒绝，所有动作留痕。我在真实
+> `qwen3-vl-plus` 上跑通了 completed → awaiting_review → approved，但报告仍只复述
+> ROI、鉴别诊断写“无法可靠判断”，所以我说“通路可用”，不说“报告可用”。

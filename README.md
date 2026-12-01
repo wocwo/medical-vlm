@@ -364,7 +364,7 @@ API VLM 草稿 → review.json: awaiting_review → 医生 approve/reject → re
 ```
 
 ```powershell
-$env:MEDVLM_API_KEY = (Get-Content $HOME\.medvlm_key -Raw).Trim()
+$env:MEDVLM_API_KEY = (Get-Content $HOME\.medvlm_qwen_key -Raw).Trim()
 
 # 1) 只生成草稿，不写 report.md
 python -m medvlm agent run `
@@ -388,9 +388,10 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 359 passed / 2 skipped。
-**限制**：没有数据库/权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实 Qwen
-API smoke 因 401 invalid_api_key 未完成，代码路径由 mock/单元测试覆盖。
+**验证**：`tests/test_review.py` 10 条；全量 359 passed / 2 skipped；真实
+`qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
+**限制**：没有数据库/权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
+报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
 详见 [M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
@@ -582,8 +583,8 @@ Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；160 例 200 步后 2
 16/16，但语义异常召回 0/8——数据修对了，2B 仍没学会图文对应；不再扩全量。
 **0.9.0 完成 API VLM 草稿 + 医生复核**：`agent run --review` 只写 `draft.md` /
 `review.json`，医生 `agent review --approve/--reject` 后才产生或拒绝 `report.md`；
-10 条复核测试，真实 Qwen smoke 因 401 未完成。见
-[M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
+10 条复核测试；真实 Qwen `qwen3-vl-plus` 单例已跑通草稿→复核→批准，报告仍偏
+模板化。见 [M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +

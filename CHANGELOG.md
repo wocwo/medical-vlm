@@ -25,8 +25,10 @@ API VLM 比 2B 微调更会写报告，但仍有假阳性与幻觉。这一版�
 - 全量 **359 passed, 2 skipped**；`ruff check src tests scripts` 通过。
 - 本地 mock 的 `agent run --review` → `agent review --approve` 已跑通，产物为
   `draft.md` / `review.json` / `report.md`。
-- 真实 Qwen API smoke 未完成：当前 `.medvlm_key` 对该端点返回
-  `HTTP 401 invalid_api_key`，因此不宣称“真实 API 已验证”。
+- 真实 Qwen API smoke 已跑通：`qwen3-vl-plus`、4 步、4.4 s、`completed` →
+  `awaiting_review` → `approved`；报告有 ROI 数值与高密度描述，但鉴别诊断仍写
+  “无法可靠判断”，只证明通路可用，不证明报告质量。
+- key 只放仓库外 `$HOME\.medvlm_qwen_key`，不写入仓库/日志/提交。
 
 ### 限制
 
@@ -34,6 +36,7 @@ API VLM 比 2B 微调更会写报告，但仍有假阳性与幻觉。这一版�
 - 没有医生审核 UI；改稿需要先保存为文件再 `--report`。
 - `cloud` 会把图像上传到 API；只对获授权的数据使用。
 - 仍可能幻觉，医生复核是必需边界，不是可选项。
+- 真实单例报告仍偏模板化：只复述 ROI，不产生可靠鉴别诊断。
 
 ## 0.8.3 — 否定感知标签、英文 prompt 与 160 例平衡 smoke
 

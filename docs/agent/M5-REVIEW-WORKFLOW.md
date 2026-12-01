@@ -68,7 +68,7 @@ report.md（仅 approve） + 审计记录
 ### 4.1 API VLM 草稿
 
 ```powershell
-$env:MEDVLM_API_KEY = (Get-Content $HOME\.medvlm_key -Raw).Trim()
+$env:MEDVLM_API_KEY = (Get-Content $HOME\.medvlm_qwen_key -Raw).Trim()
 
 python -m medvlm agent run `
   --config configs/serve.api-vlm.example.yaml `
@@ -121,7 +121,17 @@ checkpoint/resume；本模块是单图、文件级、无 LangGraph 依赖的最�
 tests/test_review.py                     10 passed
 全量 pytest                              359 passed, 2 skipped
 ruff check src tests scripts             All checks passed
+真实 Qwen API smoke                      completed / approved
 ```
+
+真实 smoke（`reports/review-real`，已忽略）：
+
+- 图像：`data/eval/hallucination/images/syn-abn-001.png`（头颅 CT 合成图）；
+- 模型：`api-vlm:qwen3-vl-plus`，cloud profile；
+- 4 步、4.4 s，`status=completed`，`verification.passed=true`；
+- 草稿写入 `draft.md` / `review.json`；`agent review --approve --reviewer "Dr. Chen"`
+  后生成 `report.md`，`review.json.status=approved`；
+- 报告有 ROI 数值与高密度描述，但没有可靠鉴别诊断——API 通路不是报告质量证明。
 
 覆盖：
 
@@ -135,9 +145,9 @@ ruff check src tests scripts             All checks passed
 
 - 代码路径已支持 `profile: cloud` 的 OpenAI-compatible VLM；
 - `configs/serve.api-vlm.example.yaml` 使用 Qwen `qwen3-vl-plus` 端点；
-- 本次真实 smoke 被 **401 invalid_api_key** 挡住（当前 `.medvlm_key` 不是该 Qwen
-  端点的有效 key），所以没有把“真实 API 已跑通”写进结果；
-- 需要用有效 key 重跑 4.1，再执行 4.2，确认 `report.md` 与 `review.json`。
+- 已用有效 key 跑通单例：**completed → awaiting_review → approved**；
+- key 只放在仓库外 `$HOME\.medvlm_qwen_key`，通过 `MEDVLM_API_KEY` 注入；
+  未写入仓库、日志或提交。
 
 ## 8. 限制
 
@@ -148,10 +158,13 @@ ruff check src tests scripts             All checks passed
 4. **图像上传合规**：`cloud` 会把图像发给 API；只对获授权的数据使用。
 5. **没有 PACS/HIS 集成**：`report.md` 只是文件，不会回写医院系统。
 6. **没有 claim 级校验**：对 CXR 的“肿块/胸腺瘤”类幻觉，现有 ROI Verifier 管不了。
+7. **真实单例报告仍偏模板化**：只复述 ROI 数值，鉴别诊断写“无法可靠判断”；
+   这证明“通路可用”，不证明“报告可用”。
 
 ## 9. 面试一句话
 
 > 我没有让 VLM 直接出报告，而是把它降级成“草稿生成器”：草稿、事实、trace 和
 > 模型信息写入同一条 review 记录，医生 approve 才产生最终 `report.md`，reject
-> 则保留拒绝理由且不产出报告。这样模型能力不足时，系统仍然是可审计、可追责的
-> 人机协作流程，而不是一个假装能自动诊断的黑盒。
+> 则保留拒绝理由且不产出报告。我还在真实 Qwen 上跑通了
+> completed → awaiting_review → approved；但报告本身仍只复述 ROI，说明“通路可用”
+> 和“报告可用”是两件事。
