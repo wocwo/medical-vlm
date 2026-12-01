@@ -1,5 +1,55 @@
 # 变更记录
 
+## 0.8.1 — 200 步 QLoRA 与模式坍缩
+
+0.8.0 只跑了 3 步，不能回答“多跑几步会不会变好”。这一版把 200 步训练和
+base/adapter 验证集对比补齐，结论是**负结果**：loss 下降，但 adapter 对所有
+验证图输出同一份正常胸片模板。
+
+### 新增
+
+- `scripts/evaluate_iu_xray_adapter.py`：同一 4bit 基座上，base（关闭 adapter）
+  与 adapter 在 val 20 例上逐例生成；输出 `predictions.jsonl`、`summary.json`。
+- 指标：BLEU、ROUGE-L、实体召回、长度比，以及输出多样性（unique / dominant share）。
+  多样性是这次的关键指标，词面指标会被“正常模板”骗高。
+
+### 实测
+
+- 200 步：160 个训练 study，batch 1、梯度累积 4；`train_loss` **1.2464**；
+  耗时 **5,531.4 s（92.2 min）**；CUDA 峰值 **3,369.9 MiB**；
+  adapter `adapter_model.safetensors` **34,922,600 bytes**。
+- val 20 例：
+
+  | 指标 | base | adapter |
+  | --- | ---: | ---: |
+  | BLEU | 0.0254 | 0.1936 |
+  | ROUGE-L | 0.0540 | 0.4168 |
+  | anatomy recall | 0.1000 | 0.9083 |
+  | entity recall macro | 0.3833 | 0.6528 |
+  | length ratio | 3.2915 | 0.6249 |
+  | unique outputs | 18/20 | **1/20** |
+  | dominant output share | 0.15 | **1.00** |
+
+- adapter 在 20/20 例输出完全相同的模板：
+
+  ```text
+  影像所见：
+  The heart is normal in size. The mediastinum is unremarkable. The lungs are clear.
+
+  印象：
+  No acute disease.
+  ```
+
+  其中包括参考报告写“胸腔积液/肺炎”的病例，仍然输出“正常”。这不是报告能力，
+  是多数类模板坍缩；BLEU/ROUGE 上升只说明它学会了最常见的正常句式。
+
+### 限制
+
+- 200 步仍只是小数据 smoke（160 train / 20 val），不是医学质量实验；
+- 数据是胸片，不是头 CT；不能外推头 CT 报告能力；
+- 词面指标不适合单独判断微调成功，必须同时看输出多样性和异常病例；
+- 未做医生盲评、RadFact、外部测试；adapter 不应作为可用模型发布。
+
 ## 0.8.0 — IU X-Ray 单卡 QLoRA smoke
 
 0.7.5 之后转向“Reporter 能不能微调”。头 CT + 报告没有可用的公开替代数据：

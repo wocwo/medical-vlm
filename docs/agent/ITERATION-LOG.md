@@ -32,6 +32,7 @@
 | 误伤修正 + nofb | 2026-11-30 | 0.7.4 | “低密度水肿带”被当成低密度病灶，正常报告降级 | 排除水肿/带 + hybrid no-fallback 20 例 | 329 tests；应出报告 13/13、应拒答 7/7 | 指标要按 expected_action 拆 |
 | 泛化知识误伤 + 40 例 | 2026-12-01 | 0.7.5 | 鉴别诊断“脑梗死通常低密度”被当成当前病灶 | 无 ROI 泛化句跳过 + hybrid no-fallback 40 例 | 332 tests；40/40 正确处置；p95 45.8 s 超门线 | 规则要区分“背景知识”和“当前断言” |
 | 微调 smoke | 2026-12-01 | 0.8.0 | HEADLINE 关闭，没有头 CT + 报告公开数据 | IU X-Ray 200 例 + Qwen3-VL-2B 4bit QLoRA | 338 tests；3 步 loss 2.41；峰值 3.3 GB；adapter 可加载 | 先证明管线，不冒充医学能力 |
+| 200 步微调 | 2026-12-01 | 0.8.1 | 3 步不能回答“多跑会不会变好” | 200 步 + base/adapter val 20 + 输出多样性 | loss 1.2464；BLEU/ROUGE 上升；adapter **20/20 同一模板** | 模式坍缩，负结果 |
 
 ---
 
@@ -807,7 +808,7 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.8.0） | **338 passed, 2 skipped** |
+| 全量测试（0.8.1） | **338 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
@@ -820,7 +821,9 @@ quality 成功
 | 崩溃恢复 | failed → completed，attempts=1 |
 | 4bit 端到端 | 5.4 s（GPU）vs 33.8 s（CPU） |
 | 4bit 显存 | 1.42 GB |
-| 当前版本 | 0.8.0 |
+| IU X-Ray 200 步 | loss 1.2464；92.2 min；峰值 3,369.9 MiB |
+| val 20 输出多样性 | base 18/20；adapter **1/20**（dominant 1.00） |
+| 当前版本 | 0.8.1 |
 
 ### 16.3 证据在哪
 
@@ -849,6 +852,8 @@ quality 成功
 - 不能说“hybrid 提升报告质量”：20 例里 safe/abnormal 与 R1 逐例相同；
   API Planner 只把直接决策率提到 100%，瓶颈转到 Reporter。
 - 不能把 no-fallback 的 95% safe_mode 当安全收益：失败病例也套安全模板。
+- 不能说“200 步微调有效”：BLEU/ROUGE 上升，但 adapter 20/20 例输出同一份正常模板；
+  这是模式坍缩，必须同时看输出多样性。
 
 ---
 
@@ -889,11 +894,11 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.8.0（IU X-Ray 单卡 QLoRA smoke）
-- 最后代码提交：0.7.5 `b1dac64`；0.8.0 待提交
+- 版本：0.8.1（IU X-Ray 200 步 QLoRA 负结果）
+- 最后代码提交：0.8.1 待提交；上一版 0.8.0 `f6a87f6`
 - 测试：338 passed, 2 skipped
-- 下一步候选：API 延迟/成本；Reporter 侧真实数据/医生评分；
-  FastAPI/Postgres/审计
+- 下一步候选：微调先加输出多样性/异常病例门线；API 延迟/成本；
+  Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
 
 ---
 
@@ -1430,3 +1435,76 @@ Reporter 没动过”。用户要求“找一个能微调的数据集，没有�
 > 我没有停在“找数据”，而是先用公开的 IU X-Ray 把 QLoRA 管线跑通：4 GB 卡、
 > Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、adapter 可加载；但 3 步 smoke
 > 只能证明管线，不能证明医学能力。
+
+---
+
+## 27. 2026-12-01 / 0.8.1 / 200 步 QLoRA：loss 降了，输出坍缩了
+
+### 问题（现状证据）
+
+3 步 smoke 只能证明反传和 adapter 保存，不能回答“多跑几步会不会变好”。用户明确
+要求“先尝试 200 步”。需要一个和 base 同图同 prompt 的验证集对比，而不是只看
+训练 loss。
+
+### 尝试
+
+- 数据不变：IU X-Ray train 160 / val 20；Qwen3-VL-2B 4bit、LoRA r=8、lr 1e-4、
+  batch 1、梯度累积 4。
+- 训练 200 步：
+
+  ```powershell
+  python scripts/train_iu_xray_qlora.py --max-steps 200 --limit 160 \
+    --output-dir outputs/iu_xray_qlora_200
+  ```
+
+- 新增 `scripts/evaluate_iu_xray_adapter.py`：在同一基座上先 `disable_adapter()`
+  生成 base，再加载 adapter 生成；输出 BLEU/ROUGE-L/实体召回/长度比，以及
+  unique outputs 和 dominant share。
+- 选“输出多样性”作为主门线，是因为词面指标会被多数类正常模板骗高；先看
+  “20 例是不是同一句”，再看分数。
+
+### 结果（可复现）
+
+| 项 | 结果 |
+| --- | ---: |
+| steps | 200 |
+| train_loss | **1.2464** |
+| 训练耗时 | **5,531.4 s（92.2 min）** |
+| CUDA 峰值 | **3,369.9 MiB** |
+| adapter | 34,922,600 bytes（约 33.3 MiB） |
+| val 20 BLEU | base 0.0254 / adapter 0.1936 |
+| val 20 ROUGE-L | base 0.0540 / adapter 0.4168 |
+| val 20 anatomy recall | base 0.1000 / adapter 0.9083 |
+| val 20 entity recall | base 0.3833 / adapter 0.6528 |
+| val 20 length ratio | base 3.2915 / adapter 0.6249 |
+| val 20 unique outputs | base 18 / adapter **1** |
+| dominant share | base 0.15 / adapter **1.00** |
+
+adapter 在 20/20 例输出完全相同的模板：
+
+```text
+影像所见：
+The heart is normal in size. The mediastinum is unremarkable. The lungs are clear.
+
+印象：
+No acute disease.
+```
+
+其中 `iu_3846` 的参考报告是“Recurrent moderate sized left pleural effusion”，
+`iu_677` 是“acute pneumonia with right-sided pleural effusion”，adapter 仍写
+“No acute disease”。这不是报告能力，是多数类模板坍缩。
+
+### 取舍
+
+- **判定为负结果**：200 步不能继续加；先修数据分布、降低 lr（2e-5）、加异常样本，
+  并把“输出多样性 + 异常病例”设为门线，再比较 50/100/200 步。
+- **保留评估脚本**：它能在 5 分钟内复现“词面指标高、输出全一样”的假象，比只看
+  loss 更可靠。
+- **不外推**：数据是胸片，不是头 CT；adapter 不作为可用模型发布。
+- **不把 BLEU/ROUGE 当结论**：这次正好证明词面指标会掩盖模式坍缩。
+
+### 面试一句
+
+> 200 步后 BLEU 从 0.025 升到 0.194、ROUGE 从 0.054 升到 0.417，但 20 个验证例
+> 输出完全相同，连胸腔积液病例都写“正常”。所以我把它判为模式坍缩，而不是微调
+> 成功；之后先加输出多样性门线，再谈步数和 lr。

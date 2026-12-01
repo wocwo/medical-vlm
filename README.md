@@ -354,7 +354,7 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 尚未做：API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
 `tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
-## Reporter 微调 smoke（0.8.0）
+## Reporter 微调 smoke（0.8.0–0.8.1）
 
 头 CT + 报告的公开数据没有可用替代：HEADLINE 已关闭，CQ500/RSNA 只有标签。
 为了不让项目停在“等数据”，先用公开的 **IU X-Ray/Open-i 胸片报告** 验证 QLoRA 管线：
@@ -363,19 +363,26 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 # 200 个 study：train 160 / val 20 / test 20；图片在 data/raw，输出在 data/iu_xray
 python scripts/prepare_iu_xray.py --max-samples 200 --download-images --workers 6
 
-# Qwen3-VL-2B 4bit + LoRA；3 步 smoke，约 1.5 分钟、峰值 3.3 GB
+# Qwen3-VL-2B 4bit + LoRA；先 3 步 smoke，再跑 200 步
 python scripts/train_iu_xray_qlora.py --max-steps 3 --limit 8 \
   --output-dir outputs/iu_xray_qlora_smoke3
+python scripts/train_iu_xray_qlora.py --max-steps 200 --limit 160 \
+  --output-dir outputs/iu_xray_qlora_200
+
+# base vs adapter，val 20 例；同时看词面指标和输出多样性
+python scripts/evaluate_iu_xray_adapter.py \
+  --adapter outputs/iu_xray_qlora_200/adapter \
+  --out outputs/iu_xray_eval_200
 ```
 
 实测：200/200 张 frontal PNG；可训练参数 8,716,288 / 2,136,248,320 = **0.408%**；
-3 步 loss `2.4279 → 2.5139 → 2.2921`（mean 2.4113）；93.17 s；CUDA 峰值
-**3,294 MiB**；adapter 约 33.3 MiB，重新加载后可生成中文报告片段。
+200 步 `train_loss` **1.2464**、耗时 **92.2 min**、CUDA 峰值 **3,369.9 MiB**。
+val 20 例 adapter 的 BLEU/ROUGE 从 0.0254/0.0540 升到 0.1936/0.4168，但
+**20/20 例输出完全相同的正常模板**（unique 1/20），参考报告里的胸腔积液/肺炎也被
+写成“No acute disease”。这是**模式坍缩**，不是微调成功；词面指标被多数类模板骗高。
 
-这只是“数据格式、4bit、LoRA、adapter 保存/加载”跑通，**不是**报告质量结论；数据是
-胸片不是头 CT，3 步也不可能改变医学能力。完整方法、三个环境坑（torch DLL、图像
-token 爆炸、gradient checkpointing 丢图）与限制见
-[M4-FINETUNE-SMOKE.md](docs/agent/M4-FINETUNE-SMOKE.md)。
+完整方法、三个环境坑（torch DLL、图像 token 爆炸、gradient checkpointing 丢图）、
+200 步负结果与限制见 [M4-FINETUNE-SMOKE.md](docs/agent/M4-FINETUNE-SMOKE.md)。
 
 ## API
 
@@ -501,8 +508,9 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 **0.7.2 完成报告输出卫生**：清洗提示词/工具事实泄漏，不改变指标，也不等于报告正确。
 **0.7.3 补 claim 级证据校验**：低密度/低 HU 不能写成出血，ROI 数值必须归属正确；
 失败转 safe_mode，只覆盖 ROI 能证明的断言。
-**0.8.0 完成 Reporter QLoRA smoke**：IU X-Ray 200 例、Qwen3-VL-2B 4bit、0.408%
-可训练参数、峰值 3.3 GB、adapter 可加载；只证明管线，不证明报告质量。
+**0.8.0–0.8.1 完成 Reporter QLoRA 管线与 200 步负结果**：IU X-Ray 200 例、
+Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB；200 步后 BLEU/ROUGE 上升，
+但 adapter 在 20/20 例输出同一份正常模板，是模式坍缩，不是报告能力提升。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -512,7 +520,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.0 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.1 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 
@@ -522,6 +530,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
    但报告质量仍与 R1 持平；p95 45.8 s 超过门线，下一步先做 API 延迟/成本与
    Reporter 质量，再谈默认；
 2. **更强的 Reporter**：瓶颈已从 Planner 转到本地 2B 的“看得见、写得对”；
+   微调先加“输出多样性 + 异常病例”门线，再比较步数/lr；不能只看 BLEU/ROUGE。
    在真实数据上做医生评分/claim 级校验，比继续换 Planner 更直接；
 3. **真实评估**：用公开标注集（如 MIMIC-CXR 报告、Slake/VQA-RAD）建立可复现基线，
    替换掉所有「感觉上不错」的描述；

@@ -1,7 +1,7 @@
-# IU X-Ray 单卡 QLoRA smoke（0.8.0）
+# IU X-Ray 单卡 QLoRA smoke（0.8.0–0.8.1）
 
 > 目的：证明“公开胸片 + 报告 → Qwen3-VL-2B 4bit QLoRA → 可加载 adapter”的
-> 数据与训练管线能跑通。**不是**医学质量实验，不能拿 3 步 loss 说模型学会了写报告。
+> 数据与训练管线能跑通。**不是**医学质量实验，不能拿 3 步或 200 步 loss 说模型学会了写报告。
 
 ## 1. 为什么是 IU X-Ray
 
@@ -102,6 +102,56 @@ python scripts/prepare_iu_xray.py --max-samples 200 --download-images --workers 
 
 这只是“能加载、能生成”，不是“报告正确”。3 步训练不可能改变医学能力。
 
+### 4.1 200 步：loss 降了，但输出坍缩
+
+命令：
+
+```powershell
+python scripts/train_iu_xray_qlora.py --max-steps 200 --limit 160 \
+  --output-dir outputs/iu_xray_qlora_200
+python scripts/evaluate_iu_xray_adapter.py \
+  --adapter outputs/iu_xray_qlora_200/adapter \
+  --out outputs/iu_xray_eval_200
+```
+
+| 项 | 结果 |
+| --- | ---: |
+| steps | 200 |
+| train_loss | **1.2464** |
+| 耗时 | **5,531.4 s（92.2 min）** |
+| CUDA 峰值 | **3,369.9 MiB** |
+| adapter | 34,922,600 bytes（约 33.3 MiB） |
+| val 20 unique outputs | base 18 / adapter **1** |
+| dominant output share | base 0.15 / adapter **1.00** |
+
+val 20 例词面指标：
+
+| 指标 | base | adapter |
+| --- | ---: | ---: |
+| BLEU | 0.0254 | 0.1936 |
+| ROUGE-L | 0.0540 | 0.4168 |
+| anatomy recall | 0.1000 | 0.9083 |
+| entity recall macro | 0.3833 | 0.6528 |
+| length ratio | 3.2915 | 0.6249 |
+
+但 adapter 在 **20/20** 例输出完全相同：
+
+```text
+影像所见：
+The heart is normal in size. The mediastinum is unremarkable. The lungs are clear.
+
+印象：
+No acute disease.
+```
+
+其中 `iu_3846` 的参考报告写“Recurrent moderate sized left pleural effusion”，
+`iu_677` 写“acute pneumonia with right-sided pleural effusion”，adapter 仍输出
+“正常”。这说明它学的是训练集多数类模板，不是图文对应。
+
+**所以 BLEU/ROUGE 上升不能解释为“微调成功”。** 这次实验的有效结论是：
+200 步足以让 2B 在 160 个小样本上坍缩到多数类；必须把“输出多样性 + 异常病例”
+作为微调门线，词面指标只能辅助。
+
 ## 5. 结论与边界
 
 **已经证明：**
@@ -113,23 +163,24 @@ python scripts/prepare_iu_xray.py --max-samples 200 --download-images --workers 
 
 **没有证明：**
 
-- 报告质量提升（3 步、8 个样本）；
+- 报告质量提升：200 步反而坍缩成单一正常模板，20/20 例完全相同；
 - 头 CT 能力（数据是胸片）；
 - 临床可用性（无医生盲评、无外部测试）；
-- 200 例全量训练效果（本次只做了 smoke）。
+- 200 例全量训练效果（本次 160 train / 20 val，仍是小数据 smoke）。
 
 ## 6. 下一步
 
-1. 用 160 个训练样本跑 200–500 step，固定 val 20 例，比较 base vs adapter 的
-   BERTScore / RadFact / 人工抽样。
-2. 统一报告语言：当前 prompt 是中文、报告是英文，模型会混写；要么全英文，要么
-   先翻译报告并保留原报告做对照。
-3. 加 `--resume`/seed/早停；4 GB 卡先固定 `max_length=1024`、图像 65k 像素。
-4. 如果 adapter 仍不提升，不要再加步数；优先换更强 Reporter 或 API Reporter。
-5. 真实头 CT 报告仍只能走医院数据；IU X-Ray 只作为管线证明。
+1. **不要再单纯加步数**：200 步已经坍缩；先加“输出多样性 + 异常病例”门线，
+   再比较 50/100/200 步与更低 lr（2e-5）。
+2. 平衡训练集：正常/异常、长/短报告分层；当前多数类正常模板占优。
+3. 统一报告语言：中文 prompt + 英文报告会让模型混写；要么全英文，要么翻译对照。
+4. 加 `--resume`/seed/早停；4 GB 卡先固定 `max_length=1024`、图像 65k 像素。
+5. 如果修完仍坍缩，不要再加步数；优先换更强 Reporter 或 API Reporter。
+6. 真实头 CT 报告仍只能走医院数据；IU X-Ray 只作为管线与失败模式证据。
 
 ## 7. 面试一句话
 
 > 我没有停在“找数据”，而是先用公开的 IU X-Ray 把 QLoRA 管线跑通：4 GB 卡、
-> Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、adapter 可加载；但 3 步
-> smoke 只能证明管线，不能证明医学能力。
+> Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、adapter 可加载。200 步后
+> BLEU/ROUGE 上升，但 20/20 例输出同一份正常模板——这是一次模式坍缩负结果，
+> 也让我把“输出多样性”加进了微调门线。

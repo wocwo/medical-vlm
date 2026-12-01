@@ -29,9 +29,11 @@
 → 单次 VLM 生成 → 11 条规则校验 → 定向修复 → 仍失败则 safe_mode 事实清单
 ```
 
-**技术栈**：Python 3.10-3.12、Pydantic v2、FastAPI、NumPy/Pillow；模型为本地
-Qwen2-VL-2B-Instruct，4-bit 量化后在 4 GB 笔记本显存上 1.42-1.69 GB 峰值运行。
-338 个测试全绿，纯 CPU 可跑（mock 后端）。
+**技术栈**：Python 3.10-3.12、Pydantic v2、FastAPI、NumPy/Pillow；运行时模型为本地
+Qwen2-VL-2B-Instruct，4-bit 量化后在 4 GB 笔记本显存上 1.42-1.69 GB 峰值运行；
+微调实验用 Qwen3-VL-2B-Instruct。338 个测试全绿，纯 CPU 可跑（mock 后端）。
+200 步 IU X-Ray QLoRA 的结论是负结果：BLEU/ROUGE 上升，但 adapter 20/20 例输出
+同一份正常模板，判为模式坍缩，不作为报告能力证据。
 
 **它已经解决的真问题**（这是本项目唯一有价值的部分，请重点审这一段）：
 
