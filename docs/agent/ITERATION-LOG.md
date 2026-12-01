@@ -902,8 +902,8 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.8.2（IU X-Ray 1,000 例 QLoRA 仍模式坍缩）
-- 最后代码提交：0.8.2 待提交；上一版 0.8.1 `98d3854`
+- 版本：0.8.2（IU X-Ray 1,000 例 QLoRA 仍模式坍缩；CT-RATE WIP 已清理）
+- 最后代码提交：0.8.2 `599a2cc`；上一版 0.8.1 `98d3854`
 - 测试：338 passed, 2 skipped
 - 下一步候选：否定感知标签 + 输出多样性门线；API 延迟/成本；
   Reporter 侧真实数据/医生评分；FastAPI/Postgres/审计
@@ -1594,3 +1594,55 @@ heart and mediastinum normal
 > 87/100 还是同一句“心肺正常”。所以问题不是数据量，至少不只是数据量；更可能是
 > 标签把否定句当阳性、正常模板占多数，以及 2B 在 200 步内学成了多数类。下一步
 > 我先修标签和多样性门线，不再盲目加步数。
+
+---
+
+## 29. 2026-12-01 / 0.8.2 / 清理 CT-RATE 半成品
+
+### 问题（现状证据）
+
+0.8.2 定稿前，工作区还留着另一条未完成的 CT-RATE 2.5D 路线：4 个未跟踪的代码/测试
+文件，以及下载的 CT-RATE/RadGenome 原始数据。CT-RATE 是 gated 数据集，没有 HF token
+时报告 CSV 直接 `HTTP 403`，这条路当时已经停住；继续留着会让仓库出现“看起来支持、
+实际没验证”的半成品。
+
+### 尝试
+
+- 曾计划：CT-RATE 100 卷、患者级切分、每卷 3 个轴位切片拼 2.5D、整卷报告、3 步 smoke。
+- 实际只完成代码骨架，没拿到数据；随后用户选择先做 IU X-Ray 1,000 例，CT-RATE 让位。
+- 用户明确要求“删除删除，避免仓库里留半成品”。
+- 删除：
+  - `scripts/download_ct_rate.py`
+  - `scripts/prepare_ct_rate.py`
+  - `src/medvlm/training/ct_rate.py`
+  - `tests/test_ct_rate.py`
+  - `data/raw/ct_rate_public/`
+  - `data/raw/radgenome_brain/`
+- 同时撤回未提交的 `training/__init__.py` 导出和 `pyproject.toml` 的 `nibabel` 依赖；
+  0.8.2 不包含任何 CT-RATE 代码。
+
+### 结果（可复现）
+
+```text
+git status --short
+# 无输出
+git grep -n "ct_rate\|CT-RATE" -- . ':!docs/agent/ITERATION-LOG.md' ...
+# 无匹配
+```
+
+- 工作区干净；版本 0.8.2 仍指向 `599a2cc`。
+- 保留的只有“为什么没做”的记录，不保留不可运行的代码。
+
+### 取舍
+
+- **删除而不是提交 WIP**：gated 数据没拿到，代码无法端到端验证；提交只会增加维护面。
+- **不删除文档里的判断**：CT-RATE 仍是胸部 CT、2.5D 弱对齐、3.5TB 不可全下；这些
+  限制值得面试时讲，但不值得留一套跑不通的管线。
+- **教训**：外部 gated 数据是硬依赖，先拿到 access 再写管线；替代路线要么完整验证，
+  要么及时清掉，不能把“半成品”混进主线提交。
+
+### 面试一句
+
+> CT-RATE 那条线我写到一半发现它是 gated，没有 token 连报告 CSV 都拿不到；我没有把
+> 半成品留在仓库里，而是删掉代码和数据，只保留“为什么放弃”的记录。能跑通的 IU X-Ray
+> 管线和这条失败路线分开，避免面试时把未验证的东西说成能力。
