@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-332%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-338%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
@@ -27,7 +27,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 332 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 338 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -354,6 +354,29 @@ p95 超过 20 s 门线，说明 API 延迟波动需要单独治理，不能只�
 尚未做：API 成本/限流、FastAPI/Postgres/审计、真实数据验证。
 `tests/test_deployment.py` 的 fake HTTP 只验证协议契约，不代表供应商适配完成。
 
+## Reporter 微调 smoke（0.8.0）
+
+头 CT + 报告的公开数据没有可用替代：HEADLINE 已关闭，CQ500/RSNA 只有标签。
+为了不让项目停在“等数据”，先用公开的 **IU X-Ray/Open-i 胸片报告** 验证 QLoRA 管线：
+
+```powershell
+# 200 个 study：train 160 / val 20 / test 20；图片在 data/raw，输出在 data/iu_xray
+python scripts/prepare_iu_xray.py --max-samples 200 --download-images --workers 6
+
+# Qwen3-VL-2B 4bit + LoRA；3 步 smoke，约 1.5 分钟、峰值 3.3 GB
+python scripts/train_iu_xray_qlora.py --max-steps 3 --limit 8 \
+  --output-dir outputs/iu_xray_qlora_smoke3
+```
+
+实测：200/200 张 frontal PNG；可训练参数 8,716,288 / 2,136,248,320 = **0.408%**；
+3 步 loss `2.4279 → 2.5139 → 2.2921`（mean 2.4113）；93.17 s；CUDA 峰值
+**3,294 MiB**；adapter 约 33.3 MiB，重新加载后可生成中文报告片段。
+
+这只是“数据格式、4bit、LoRA、adapter 保存/加载”跑通，**不是**报告质量结论；数据是
+胸片不是头 CT，3 步也不可能改变医学能力。完整方法、三个环境坑（torch DLL、图像
+token 爆炸、gradient checkpointing 丢图）与限制见
+[M4-FINETUNE-SMOKE.md](docs/agent/M4-FINETUNE-SMOKE.md)。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -478,6 +501,8 @@ PHI 未脱敏、训练配置找不到数据集等），并补齐测试、配置�
 **0.7.2 完成报告输出卫生**：清洗提示词/工具事实泄漏，不改变指标，也不等于报告正确。
 **0.7.3 补 claim 级证据校验**：低密度/低 HU 不能写成出血，ROI 数值必须归属正确；
 失败转 safe_mode，只覆盖 ROI 能证明的断言。
+**0.8.0 完成 Reporter QLoRA smoke**：IU X-Ray 200 例、Qwen3-VL-2B 4bit、0.408%
+可训练参数、峰值 3.3 GB、adapter 可加载；只证明管线，不证明报告质量。
 **M1 已完成：有界工具循环 Agent。** 实现与任务书差异见
 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)。
 **M2 已完成 v1：纵向病例长程工作流。** LangGraph 状态图 + SQLite checkpoint +
@@ -487,7 +512,7 @@ R3 在 2B 上第一版合法率 46.1%，加动作掩码后直接决策率 64.0%�
 1 例（5%），保留 RulePlanner 默认；方法与数字见
 [docs/agent/M3-EVALUATION.md](docs/agent/M3-EVALUATION.md)。
 完整规划见 [docs/agent/PLAN.md](docs/agent/PLAN.md)，面试讲解版见
-[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.7.5 的完整迭代记录见
+[docs/agent/INTERVIEW.md](docs/agent/INTERVIEW.md)，从原始项目到 0.8.0 的完整迭代记录见
 [docs/agent/ITERATION-LOG.md](docs/agent/ITERATION-LOG.md)，首个架构决策见
 [ADR-0001](docs/agent/adr/0001-runtime-fsm-over-react.md)。
 

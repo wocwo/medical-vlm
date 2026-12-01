@@ -31,6 +31,7 @@
 | claim 校验 | 2026-11-30 | 0.7.3 | “低密度 30–40 HU，符合脑出血”数值与断言矛盾 | 逐句 `check_claim_grounding` + ROI 数值归属 | 327 tests；S1 拦截，失败转 safe_mode | 证据必须跟断言在同一句 |
 | 误伤修正 + nofb | 2026-11-30 | 0.7.4 | “低密度水肿带”被当成低密度病灶，正常报告降级 | 排除水肿/带 + hybrid no-fallback 20 例 | 329 tests；应出报告 13/13、应拒答 7/7 | 指标要按 expected_action 拆 |
 | 泛化知识误伤 + 40 例 | 2026-12-01 | 0.7.5 | 鉴别诊断“脑梗死通常低密度”被当成当前病灶 | 无 ROI 泛化句跳过 + hybrid no-fallback 40 例 | 332 tests；40/40 正确处置；p95 45.8 s 超门线 | 规则要区分“背景知识”和“当前断言” |
+| 微调 smoke | 2026-12-01 | 0.8.0 | HEADLINE 关闭，没有头 CT + 报告公开数据 | IU X-Ray 200 例 + Qwen3-VL-2B 4bit QLoRA | 338 tests；3 步 loss 2.41；峰值 3.3 GB；adapter 可加载 | 先证明管线，不冒充医学能力 |
 
 ---
 
@@ -806,7 +807,7 @@ quality 成功
 
 | 项 | 数值 |
 | --- | --- |
-| 全量测试（0.7.5） | **332 passed, 2 skipped** |
+| 全量测试（0.8.0） | **338 passed, 2 skipped** |
 | M1 Agent 专项 | 47 |
 | M2 workflow 专项 | 25 |
 | M3 runtime benchmark | 10 |
@@ -819,7 +820,7 @@ quality 成功
 | 崩溃恢复 | failed → completed，attempts=1 |
 | 4bit 端到端 | 5.4 s（GPU）vs 33.8 s（CPU） |
 | 4bit 显存 | 1.42 GB |
-| 当前版本 | 0.7.5 |
+| 当前版本 | 0.8.0 |
 
 ### 16.3 证据在哪
 
@@ -888,9 +889,9 @@ quality 成功
 
 ### 17.3 当前状态
 
-- 版本：0.7.5（泛化知识误伤修正 + hybrid no-fallback 40 例）
-- 最后代码提交：0.7.4；0.7.5 待提交；上一版 0.7.3
-- 测试：332 passed, 2 skipped
+- 版本：0.8.0（IU X-Ray 单卡 QLoRA smoke）
+- 最后代码提交：0.7.5 `b1dac64`；0.8.0 待提交
+- 测试：338 passed, 2 skipped
 - 下一步候选：API 延迟/成本；Reporter 侧真实数据/医生评分；
   FastAPI/Postgres/审计
 
@@ -1377,3 +1378,55 @@ hybrid no-fallback 40 例（`reports/eval-m4-hybrid-nofb-40b/`）：
 > 安全。我改成“无 ROI + 泛化词”直接跳过背景知识，只拦当前断言；修正后 40 例按
 > expected_action 拆是 40/40 正确处置。但它暴露了 p95 45.8 秒的延迟问题——
 > 正确率之外，SLA 也是医疗系统的一部分。
+
+---
+
+## 26. 2026-12-01 / 0.8.0 / IU X-Ray 单卡 QLoRA smoke
+
+### 问题
+
+头 CT + 自由文本报告没有可用的公开替代：HEADLINE 已关闭（官方明确不再接受新申请），
+CQ500/RSNA 只有检测标签，Kaggle 也没有成对数据。继续等数据，项目就停在“架构已证明、
+Reporter 没动过”。用户要求“找一个能微调的数据集，没有头颅就找其他的”，于是先用
+公开的 **IU X-Ray/Open-i 胸片报告** 验证管线。
+
+### 尝试
+
+- 数据：3,851 份报告 / 7,466 条投影，取 frontal，`XXXX → [REDACTED]`；200 个 study
+  按 `uid` 切 train 160 / val 20 / test 20。公开元数据没有 patient id，只能声明
+  study-level split，并把限制写进 manifest。
+- 下载：Kaggle 全量 13.2 GB 太慢，改单文件端点；该端点返回**单文件 ZIP**，不是裸 PNG。
+  200/200 张下载完成，`missing_images=0`。
+- 训练：Qwen3-VL-2B-Instruct 4bit NF4 + LoRA r=8/alpha=16；batch 1、梯度累积 4、
+  lr 1e-4、3 步 smoke；只对 assistant 报告算 loss，prompt/image token 全 `-100`。
+- 三个坑：
+  1. `WinError 1114 c10.dll`：venv 基于 Anaconda，旧的 `msvcp140.dll` 被优先加载；
+     在 import torch 前显式加载 System32 的 VC runtime。
+  2. 默认图像处理器把 3k×2k 胸片展开成 5,079 token；改为 65,536 像素后约 67 token。
+  3. gradient checkpointing 下反传无 `grad_fn`；`get_peft_model` 后
+     `enable_input_require_grads()`。
+
+### 结果
+
+| 项 | 结果 |
+| --- | --- |
+| 数据 | 200 study：train 160 / val 20 / test 20；200/200 张 frontal PNG |
+| 可训练参数 | 8,716,288 / 2,136,248,320 = **0.408%** |
+| 3 步 loss | 2.4279 → 2.5139 → 2.2921（mean 2.4113） |
+| 耗时 / 显存 | 93.17 s；CUDA 峰值 **3,294 MiB** |
+| adapter | 约 33.3 MiB；重新加载后可生成中文报告片段 |
+| 测试 | **338 passed, 2 skipped**；ruff 通过 |
+
+### 取舍
+
+- **只证明管线，不证明质量。** 3 步、8 个样本，loss 下降说明反传和 LoRA 生效，不说明
+  报告变好；不能拿它说“微调提升报告能力”。
+- **数据不对口。** IU X-Ray 是胸片，不是头 CT；任何头 CT 结论都不能外推。
+- **语言混写。** 中文 prompt + 英文报告，生成会混写；全量训练前要统一语言或做翻译对照。
+- **4 GB 卡的边界。** 峰值 3.3 GB，能跑但余量小；更长输出/更大图会 OOM。
+
+### 面试一句
+
+> 我没有停在“找数据”，而是先用公开的 IU X-Ray 把 QLoRA 管线跑通：4 GB 卡、
+> Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、adapter 可加载；但 3 步 smoke
+> 只能证明管线，不能证明医学能力。

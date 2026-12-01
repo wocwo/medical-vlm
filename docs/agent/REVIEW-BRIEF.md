@@ -31,7 +31,7 @@
 
 **技术栈**：Python 3.10-3.12、Pydantic v2、FastAPI、NumPy/Pillow；模型为本地
 Qwen2-VL-2B-Instruct，4-bit 量化后在 4 GB 笔记本显存上 1.42-1.69 GB 峰值运行。
-332 个测试全绿，纯 CPU 可跑（mock 后端）。
+338 个测试全绿，纯 CPU 可跑（mock 后端）。
 
 **它已经解决的真问题**（这是本项目唯一有价值的部分，请重点审这一段）：
 
@@ -212,8 +212,10 @@ CaseState(case_id, image_ref, question, phase, facts, tool_results,
 - 40 例幻觉机制集（异常/正常/伪影/对抗各 10 例）与评分脚本 `score_reports.py`；
 - 26 个错误码的 taxonomy + 标注指南 + κ 判定流程；
 - CPU/GPU 双后端、4-bit 量化实测数据、离线部署脚本、doctor 体检；
-- 332 个测试（含 M2 workflow 25 条、M3 runtime benchmark 10 条、LLM Planner/动作掩码 25 条、
-  M4 部署与适配器 16 条、claim 级校验 9 条）与 CI（3 个 Python 版本）。
+- 338 个测试（含 M2 workflow 25 条、M3 runtime benchmark 10 条、LLM Planner/动作掩码 25 条、
+  M4 部署与适配器 16 条、claim 级校验 9 条、IU X-Ray 数据管线 6 条）与 CI（3 个 Python 版本）；
+- IU X-Ray 200 例 QLoRA smoke：Qwen3-VL-2B 4bit、0.408% 可训练参数、峰值 3.3 GB、
+  adapter 可加载；只证明训练管线，不是报告质量结论。
 
 ---
 

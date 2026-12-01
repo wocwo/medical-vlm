@@ -1,5 +1,43 @@
 # 变更记录
 
+## 0.8.0 — IU X-Ray 单卡 QLoRA smoke
+
+0.7.5 之后转向“Reporter 能不能微调”。头 CT + 报告没有可用的公开替代数据：
+HEADLINE 已关闭，CQ500/RSNA 只有标签，Kaggle 也没有成对的头 CT 报告。为了不再空等
+数据，先用公开的 **IU X-Ray/Open-i 胸片报告** 验证数据与 QLoRA 管线。
+
+### 新增
+
+- `src/medvlm/training/iu_xray.py`：CSV 连接、frontal 优先、`XXXX → [REDACTED]`、
+  study-level 按 `uid` 切分、JSONL/`dataset_info.json`/`manifest.json`、Kaggle 单文件
+  下载（该端点返回单文件 ZIP，需解压并校验 PNG）。
+- `scripts/prepare_iu_xray.py`：200 例 smoke 数据准备与下载。
+- `src/medvlm/training/qlora.py`、`scripts/train_iu_xray_qlora.py`：Qwen3-VL-2B
+  4bit + LoRA，单图 batch、prompt 掩码、adapter 保存/加载。
+- `src/medvlm/training/runtime.py`：Windows 下先加载 System32 VC runtime，绕过
+  Anaconda 旧 `msvcp140.dll` 导致的 `WinError 1114 c10.dll`。
+- `tests/test_iu_xray.py` 6 条；`pyproject.toml` 新增 `finetune` extra。
+- 文档：`docs/agent/M4-FINETUNE-SMOKE.md`。
+
+### 实测
+
+- 数据：200 study → train 160 / val 20 / test 20；200/200 张 frontal PNG 下载完成；
+  公开元数据无 patient id，只能声明 study-level split。
+- 模型：Qwen3-VL-2B-Instruct 4bit NF4；LoRA r=8/alpha=16；可训练参数
+  **8,716,288 / 2,136,248,320 = 0.408%**。
+- 3 步 smoke：loss `2.4279 → 2.5139 → 2.2921`，mean **2.4113**；耗时 **93.17 s**；
+  CUDA 峰值 **3,294 MiB**；adapter 约 **33.3 MiB**；加载后可生成中文报告片段。
+- 修复：默认图像处理器把 3k×2k 胸片展开成 5,079 token；改为 65,536 像素后约 67 token；
+  gradient checkpointing 下需 `enable_input_require_grads()`，否则反传无 grad_fn。
+- 验证：**338 passed, 2 skipped**；ruff 通过。
+
+### 限制
+
+- 3 步/8 个样本，只能证明管线，不能证明报告质量或医学能力；
+- 数据是胸片，不是头 CT；不能外推“头 CT 报告能力”；
+- prompt 中文、报告英文，模型会混写；全量训练前要统一语言；
+- 200 例全量训练、base vs adapter 的 BERTScore/RadFact/医生盲评尚未做。
+
 ## 0.7.5 — 泛化知识误伤修正 + hybrid no-fallback 40 例
 
 0.7.4 的 claim 规则仍把“鉴别诊断里的背景知识”当成当前图像断言：
