@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1440px; height: 810px; overflow: hidden; }
+  body {
+    font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: #17202a; background: #f6f8fa;
+    padding: 48px 56px;
+  }
+  .kicker { color: #0b57d0; font-size: 14px; letter-spacing: .16em; font-weight: 700; }
+  h1 { font-size: 34px; line-height: 1.2; margin: 8px 0 6px; }
+  .sub { color: #57606a; font-size: 16px; margin-bottom: 30px; }
+  .flow { display: flex; align-items: stretch; gap: 12px; }
+  .node {
+    flex: 1; background: #fff; border: 1px solid #d8dee4; border-radius: 12px;
+    padding: 16px 14px; min-height: 104px; box-shadow: 0 2px 8px rgba(15,23,42,.04);
+  }
+  .node b { display: block; font-size: 16px; margin-bottom: 6px; }
+  .node span { color: #57606a; font-size: 13px; line-height: 1.5; }
+  .node.accent { border-color: #0b57d0; box-shadow: 0 0 0 3px rgba(11,87,208,.08); }
+  .node.good { border-color: #1a7f37; background: #f2fbf5; }
+  .node.warn { border-color: #d4a72c; background: #fffdf2; }
+  .arrow { align-self: center; color: #8c959f; font-size: 22px; font-weight: 700; }
+  .row { display: flex; gap: 12px; margin-top: 14px; }
+  .row .node { min-height: 86px; }
+  .label { color: #8c959f; font-size: 12px; font-weight: 700; letter-spacing: .12em; margin: 24px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .small { background: #fff; border: 1px solid #d8dee4; border-radius: 10px; padding: 12px 14px; }
+  .small b { font-size: 14px; } .small span { display: block; color: #57606a; font-size: 12px; margin-top: 4px; }
+  .footer { display: flex; justify-content: space-between; margin-top: 28px; color: #57606a; font-size: 13px; }
+  .pill { display: inline-block; background: #eaeef2; border-radius: 999px; padding: 3px 10px; margin-right: 6px; font-size: 12px; color: #17202a; }
+</style>
+</head>
+<body>
+  <div class="kicker">MEDICAL VLM · AGENT WORKFLOW</div>
+  <h1>有界工具循环，而不是一条写死的流水线</h1>
+  <div class="sub">影像与问题进入 State；Planner 每步只决定“下一步查什么”，工具只返回可追溯的 Fact。</div>
+
+  <div class="flow">
+    <div class="node"><b>输入</b><span>影像 + 临床问题<br>不直接生成诊断</span></div>
+    <div class="arrow">→</div>
+    <div class="node accent"><b>State</b><span>Facts[] · 预算 · 步骤<br>每一步可序列化/可恢复</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>Planner</b><span>选工具 / 继续 / 收尾<br>RulePlanner 默认，可替换</span></div>
+    <div class="arrow">→</div>
+    <div class="node"><b>Runtime</b><span>12 步 · 16 次工具 · 180s<br>单工具最多 3 次</span></div>
+  </div>
+
+  <div class="label">只读工具 —— 数值必须由工具产生，Fact 必须带 source / call_id</div>
+  <div class="grid">
+    <div class="small"><b>imaging.quality</b><span>噪声、边缘、环形伪影</span></div>
+    <div class="small"><b>imaging.measure</b><span>ROI 均值 / 标准差 / 网格</span></div>
+    <div class="small"><b>rag.search</b><span>指南与文献证据</span></div>
+    <div class="small"><b>safety.red_flags</b><span>危险信号与升级建议</span></div>
+  </div>
+
+  <div class="row">
+    <div class="node warn"><b>REPORT</b><span>基于 Facts 生成草稿；不引入新数值</span></div>
+    <div class="arrow">→</div>
+    <div class="node good"><b>VERIFY</b><span>claim 级校验：数值溯源、ROI 匹配、引用存在性</span></div>
+    <div class="arrow">→</div>
+    <div class="node accent"><b>HUMAN REVIEW</b><span>通过并生成报告 / 拒绝；reviewer + 时间入库</span></div>
+  </div>
+
+  <div class="footer">
+    <div><span class="pill">379 tests</span><span class="pill">40 paired eval</span><span class="pill">20-case batch</span><span class="pill">9 UI tests</span></div>
+    <div>研究原型 · 非医疗器械 · 必须人工复核</div>
+  </div>
+</body>
+</html>

@@ -1,25 +1,37 @@
-# MedVLM · 医学影像视觉语言模型诊断服务
+# MedVLM · 医学影像 Agent 复核工作流
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-379%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
-基于 Qwen2-VL-2B（兼容 Qwen2.5-VL）的医学影像问答服务，带检索增强（RAG）、DICOM 预处理、结构化报告与可复现评估。
+**一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
 
-> ⚠️ **本项目是研究原型，不是医疗器械。** 不得用于临床诊断、治疗决策或患者分诊。
+![医学影像 Agent 复核台演示](docs/assets/demo-medvlm.gif)
+
+**▶ [观看 30 秒完整视频](docs/assets/demo-medvlm.mp4)** · [架构图](docs/assets/architecture.png) · [复核台截图](docs/assets/pilot-detail.png)
+
+> ⚠️ **研究原型，不是医疗器械。** 不得用于临床诊断、治疗决策或患者分诊。
 > 详细边界见 [docs/safety.md](docs/safety.md)。
 
 ---
+
+## 这个仓库展示什么
+
+- **有界工具循环替代固定流水线**：Planner 每步选一个只读工具（质量门、ROI 测量、RAG、危险信号），Fact 回灌后再决策；12 步 / 16 次工具 / 单工具 3 次 / 180s 预算，产出 `trace.jsonl` 与 `result.json`。
+- **claim 级证据校验**：拦截“低密度数值写成高密度/出血”、ROI 数值错配、引用不存在的 ROI；校验不过就降级为 safe report。
+- **真实的人工复核闭环**：API VLM 生成草稿 → FastAPI `/pilot` 队列 → 复核人改稿、approve/reject → SQLite 留 reviewer 与时间。
+- **可运行的证据，不是概念图**：`379 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
 
 | 是 | 不是 |
 | --- | --- |
-| 一个可跑通、可测试的 VLM + RAG 参考实现 | 经过临床验证的诊断系统 |
-| 展示了输入校验、去标识化、并发与错误处理该怎么做 | 通过 NMPA/FDA 认证的软件 |
-| 提供了中文可用的评估指标与离线评估流程 | 「BLEU 0.35 以上」这类无来源的承诺 |
-| 可以在没有 GPU 的机器上用 mock 后端完整联调 | 开箱即用的 SOTA 模型 |
+| 一个可跑通、可审计的 Agent 复核工作流 | 经过临床验证的诊断系统 |
+| 有界 RulePlanner + 可替换 Planner 接口 | 已训练好的自主 LLM Planner（2B 直接决策仅 64.0%） |
+| 真实 UI 截图 + 可复现测试 + JSONL trace | 开箱即用的 SOTA 模型 |
+| 展示了证据绑定、危险信号与人工确认该怎么做 | 通过 NMPA/FDA 认证的软件 |
 
 ## 30 秒跑起来（无需 GPU / 无需模型权重）
 
@@ -31,6 +43,7 @@ python -m pytest                 # 379 passed, 2 skipped（缺 python-multipart 
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
+# 打开 http://localhost:8080/pilot 进入人工复核队列
 ```
 
 服务启动后：
@@ -174,7 +187,7 @@ python -m medvlm agent run \
 实测（无 GPU，mock）：4 步、23 ms；真实 4-bit 2B：4 步、约 2.3 s（无 RAG），
 5 步、约 6.4 s（开 RAG）。
 设计与差异见 [docs/agent/M1-IMPLEMENTATION.md](docs/agent/M1-IMPLEMENTATION.md)，
-测试 `tests/test_agent.py`（47 条）。
+测试 `tests/test_agent.py`（44 条）。
 
 ## 长程病例工作流（M2）
 
@@ -432,6 +445,8 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 # 浏览器打开
 # http://127.0.0.1:8080/pilot
 ```
+
+![pilot 病例详情](docs/assets/pilot-detail.png)
 
 页面只读 `data/workflow/reviews.sqlite` 与 `review.json`，影像默认只允许
 `data/`、`reports/` 下的文件。approve 时可直接在文本框改稿，最终报告与
