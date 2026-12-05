@@ -7,9 +7,9 @@
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
 
-![医学影像 Agent 复核台演示](docs/assets/demo-medvlm.gif)
+![医学影像 Agent 复核台演示](docs/assets/demo-medvlm-real.gif)
 
-**▶ [观看 15 秒真实界面演示](docs/assets/demo-medvlm.mp4)** · [架构图](docs/assets/architecture.png) · [复核台截图](docs/assets/pilot-detail.png)
+**▶ [观看 15 秒真实界面演示](docs/assets/demo-medvlm-real.mp4)** · [架构图](docs/assets/architecture.png) · [复核台截图](docs/assets/pilot-detail.png)
 
 > 真实 `/pilot` 页面录屏，无旁白；样本、状态与指标均来自仓库，没有后期合成数据。
 
