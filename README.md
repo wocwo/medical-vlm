@@ -9,7 +9,9 @@
 
 ![医学影像 Agent 复核台演示](docs/assets/demo-medvlm.gif)
 
-**▶ [观看 30 秒完整视频](docs/assets/demo-medvlm.mp4)** · [架构图](docs/assets/architecture.png) · [复核台截图](docs/assets/pilot-detail.png)
+**▶ [观看 15 秒真实界面演示](docs/assets/demo-medvlm.mp4)** · [架构图](docs/assets/architecture.png) · [复核台截图](docs/assets/pilot-detail.png)
+
+> 真实 `/pilot` 页面录屏，无旁白；样本、状态与指标均来自仓库，没有后期合成数据。
 
 > ⚠️ **研究原型，不是医疗器械。** 不得用于临床诊断、治疗决策或患者分诊。
 > 详细边界见 [docs/safety.md](docs/safety.md)。
