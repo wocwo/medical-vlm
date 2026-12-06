@@ -3,6 +3,7 @@
 三条链路都明确是“研究原型”：
 * ``/clinic``：预问诊（症状归一 + 红旗 + 知识库引用）；
 * ``/clinic/assistant``：临床知识助手（只引用知识库，不诊断、不开药）；
+* ``/clinic/agent``：把一次影像分析跑成可重放的 Agent 会话（规则 Planner + 事件流）；
 * ``/pilot``：已有的影像报告复核台。
 
 没有登录、权限、HIS/PACS、电子签名，也没有真实患者数据；不能当作院内系统。
@@ -187,10 +188,17 @@ claim 级证据与人工签字。所有页面都是研究原型，不替代医�
 <pre class="out" id="imageOut">选择一张图，运行一个工具；图片只在内存中处理，不落盘。</pre>
 </div>
 
+<div class="card"><h2>Agent 会话（可重放）</h2><p class="sub">规则 Planner 跑有界工具循环：每一步 action/observation 先写事件再进下一步，会话可回放、可审计。</p>
+<div class="row"><input type="file" id="agentFile" accept="image/png,image/jpeg">
+<input id="agentQuestion" placeholder="例如：这张头颅 CT 有没有出血征象？" autocomplete="off">
+<button id="agentRun">运行会话</button></div>
+<pre class="out" id="agentOut">选择一张图后运行；会返回会话 id 和逐步的工具调用，可用 /clinic/agent/sessions/{id} 取回完整轨迹。</pre>
+</div>
+
 <div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
 <div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
 <div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
-<div class="stat"><b>433</b><span>自动化测试</span></div>
+<div class="stat"><b>465</b><span>自动化测试</span></div>
 <div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
 <p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
 
@@ -289,6 +297,25 @@ imageRun.addEventListener('click', async () => {{
     imageOut.textContent = JSON.stringify(data, null, 2);
   }} catch (e) {{ imageOut.textContent = '工具失败：' + e.message; }}
   finally {{ imageRun.disabled = false; }}
+}});
+document.getElementById('agentRun').addEventListener('click', async () => {{
+  const file = document.getElementById('agentFile').files && document.getElementById('agentFile').files[0];
+  const out = document.getElementById('agentOut');
+  const button = document.getElementById('agentRun');
+  if (!file) {{ out.textContent = '请先选择一张图片。'; return; }}
+  button.disabled = true; out.textContent = '运行会话…';
+  try {{
+    const body = new FormData(); body.append('file', file);
+    body.append('question', document.getElementById('agentQuestion').value);
+    const r = await fetch('/clinic/agent', {{method:'POST', body}});
+    const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
+    const steps = (data.trajectory.steps || []).map(step => {{
+      const o = step.observation || {{}};
+      return `#${{step.index + 1}} ${{step.action.type}} ${{step.action.tool || '-'}} -> ${{o.ok ? 'ok' : 'fail'}}  ${{(o.error || o.summary || '').slice(0, 80)}}`;
+    }});
+    out.textContent = `会话 ${{data.session_id}}  status=${{data.status}}  safe_mode=${{data.safe_mode}}\n` + steps.join('\n');
+  }} catch (e) {{ out.textContent = '会话失败：' + e.message; }}
+  finally {{ button.disabled = false; }}
 }});
 </script></body></html>"""
 
@@ -429,5 +456,122 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             "route": case_router.route("影像测量", has_image=True).as_dict(),
             "tool": result.as_dict(),
         }
+
+    def agent_runtime(planner: str) -> Any:
+        """懒加载 AgentRuntime；模型/索引没准备好时按 503 处理。"""
+        from medvlm.agent import RulePlanner
+        from medvlm.agent.runtime import AgentRuntime
+        from medvlm.factory import build_rag
+        from medvlm.models import create_model
+
+        if planner != "rule":
+            raise HTTPException(status_code=400, detail=f"暂不支持的 planner：{planner}")
+        if state.get("runtime") is None:
+            try:
+                model = create_model(settings.model)
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=f"模型未就绪：{exc}") from exc
+            try:
+                rag = build_rag(settings)
+            except Exception:
+                rag = None
+            state["runtime"] = AgentRuntime(model, rag, settings, planner=RulePlanner())
+        return state["runtime"]
+
+    def agent_store() -> Any:
+        from medvlm.agent import EventStore
+
+        if state.get("agent_store") is None:
+            root = Path(settings.workflow.review_db_path).parent / "agent_sessions"
+            state["agent_store"] = EventStore(root)
+        return state["agent_store"]
+
+    @router.post("/clinic/agent")
+    async def clinic_agent(
+        file: UploadFile = File(...),
+        question: str = Form(""),
+        planner: str = Form("rule"),
+        auto_confirm: bool = Form(True),
+    ) -> dict[str, Any]:
+        """把一次影像分析跑成可重放的 Agent 会话（P1：Web 与会话共用事件流）。"""
+        from medvlm.agent import AgentController, ControllerState, build_trajectory
+
+        raw = await file.read(_MAX_IMAGE_BYTES + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="空图片")
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="图片超过 8MB")
+        try:
+            image = Image.open(io.BytesIO(raw))
+            image.load()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法读取图片：{exc}") from exc
+
+        text = question.strip() or "这张影像有无异常征象？"
+        decision = safety_gate.check_input(text)
+        if decision.blocked:
+            raise blocked_error(decision)
+
+        controller = AgentController(
+            agent_runtime(planner),
+            agent_store(),
+            confirmation_mode=not auto_confirm,
+        )
+        controller.start(image, decision.redacted_text or text)
+        try:
+            while controller.state is ControllerState.RUNNING:
+                outcome = controller.step()
+                if outcome is not None and outcome.requires_confirmation:
+                    controller.confirm()
+            result = controller.result()
+            trajectory = build_trajectory(controller.events())
+            session_id = controller.session_id
+        finally:
+            controller.close()
+
+        if decision.flags:
+            audit_event(
+                audit_path,
+                {"event": "agent", "route": "imaging", **decision.audit_dict()},
+            )
+        return {
+            "session_id": session_id,
+            "status": result.status,
+            "report": result.report,
+            "safe_mode": result.safe_mode,
+            "latency_ms": result.latency_ms,
+            "verification": result.verification,
+            "trajectory": trajectory.to_dict(),
+        }
+
+    @router.get("/clinic/agent/sessions")
+    async def clinic_agent_sessions(limit: int = 20) -> dict[str, Any]:
+        from medvlm.agent import build_trajectory
+
+        store = agent_store()
+        rows = []
+        for session_id in store.session_ids()[-max(1, min(limit, 100)) :]:
+            trajectory = build_trajectory(store.list(session_id))
+            rows.append(
+                {
+                    "session_id": session_id,
+                    "state": trajectory.state,
+                    "status": trajectory.status,
+                    "steps": len(trajectory.steps),
+                    "events": trajectory.event_count,
+                    "ok": trajectory.ok,
+                }
+            )
+        return {"sessions": rows, "disclaimer": DISCLAIMER}
+
+    @router.get("/clinic/agent/sessions/{session_id}")
+    async def clinic_agent_session(session_id: str) -> dict[str, Any]:
+        from medvlm.agent import load_trajectory
+
+        store = agent_store()
+        if session_id not in store.session_ids():
+            raise HTTPException(status_code=404, detail="没有这个会话")
+        trajectory = load_trajectory(store, session_id)
+        return {"trajectory": trajectory.to_dict(), "disclaimer": DISCLAIMER}
 
     return router

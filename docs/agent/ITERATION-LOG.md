@@ -2185,3 +2185,53 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 - `/clinic` 与 `/pilot` 的现有请求路径接 `AgentController`（P1 的后半段），
   让 Web 会话和 CLI 会话共用同一套事件；
 - 然后才是 P2：`AgentDelegateAction` + 一个父/子 controller 的最小委托闭环。
+## 39. 2026-12-06 / 0.18.0 / P1：`/clinic` 走同一个 controller
+
+### 背景
+
+0.17.0 有了 Action/Observation 协议和轨迹检查，但 Web 工作台还是老路：
+`/clinic/imaging` 直接 `imaging_toolkit.run(tool, image)` 返回一次工具结果，
+和 CLI 的 `agent run` 是两条执行路径。同一个“跑一张图”的动作，CLI 留下可恢复会话，
+Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答不上来。
+
+### 尝试
+
+- `POST /clinic/agent`：上传图 + 问题，内部构造 `AgentRuntime(create_model(settings.model),
+  build_rag(settings), settings, planner=RulePlanner())`，用 `AgentController` 跑完，
+  返回 `session_id / status / report / safe_mode / latency_ms / verification / trajectory`。
+- `GET /clinic/agent/sessions` 与 `/clinic/agent/sessions/{id}`：列表 + 单会话完整轨迹，
+  复用 0.17.0 的 `build_trajectory()`。
+- 会话目录 = `review_db_path` 同级的 `agent_sessions/`，和 CLI 的 `--events` 默认值一致。
+- 工作台加“Agent 会话（可重放）”卡片：选图 → 运行 → 显示每步 `action tool -> ok/fail`。
+- 问题先过 `SafetyGate.check_input`；被拦截返回 400，不建会话，也不写半截事件。
+
+### 结果
+
+- 全量 **465 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 新增 2 条 API 测试：一次真实会话（断言 `trajectory.problems == []`、第一步是
+  `imaging.quality`、列表与详情能取回、404 分支），以及越权输入返回 400。
+- 测试用的 CT phantom 从 `tests/conftest.py` 复制了一份：纯灰图会被质量闸门判为
+  不可判读，会话直接 refuse，`report` 为空——这是“测试数据要像真实输入”的又一次提醒。
+
+### 取舍
+
+- **不把 `/clinic/assistant` 也塞进 controller**：它是单轮 RAG 问答，没有工具循环，
+  强行套 Agent 只会多一层空转；保持“能检索就检索”更诚实。
+- **`auto_confirm` 默认 true**：HTTP 请求里没有人工交互，停在 awaiting_confirmation
+  会让接口永远拿不到报告；需要人工确认的场景走 CLI 或后续的 SSE + 确认接口。
+- **模型懒加载 + 503**：工作台在没加载模型时也应该能打开（和 pilot/router 一致），
+  只有真正点“运行会话”才要求模型就绪。
+- **会话不入 SQLite 复核队列**：复核队列是“报告待人工复核”的流程，Agent 会话是
+  “执行记录”；两者通过 `session_id` / `review_id` 关联，而不是合成一张表。
+
+### 面试一句
+
+> 工作台之前和 CLI 是两条执行路径：命令行有会话、网页只有一次函数调用。我把网页
+> 入口改成同一个 controller，网页、命令行、评测读同一份事件流——演示时可以直接
+> 打开一个 session id，把每一步工具调用和观察翻出来。
+
+### 下一步
+
+- `/pilot` 详情页显示“这条草稿来自哪个会话 + 轨迹”，把复核和会话真正对上；
+- SSE 推送事件（`events` 已经是增量文件，可直接 tail），让网页实时看到 step；
+- P2：`AgentDelegateAction` + 一个父/子 controller 的最小委托闭环。

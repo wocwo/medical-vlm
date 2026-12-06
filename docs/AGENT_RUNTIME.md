@@ -101,6 +101,25 @@ python -m medvlm agent replay \
 
 `agent replay` 在轨迹不一致时返回 1（`--json` 输出完整结构），可以直接接进 CI。
 
+## Web：`/clinic/agent`
+
+`/clinic` 工作台里的“Agent 会话（可重放）”卡片走同一套 controller 与事件流，
+不再有第二条执行路径：
+
+```text
+POST /clinic/agent                 # multipart: file, question, planner=rule, auto_confirm=true
+  -> {session_id, status, report, safe_mode, latency_ms, verification, trajectory}
+
+GET  /clinic/agent/sessions        # 最近会话列表（state/status/steps/events/ok）
+GET  /clinic/agent/sessions/{id}   # 单会话完整轨迹（含 problems）
+```
+
+- 会话目录与 CLI 一致：`data/workflow/agent_sessions/sess-*`；
+- `auto_confirm=false` 时 `finalize` 前停住，但 HTTP 请求里没有人工交互，所以
+  该模式只用于“先跑到待确认再取回”的调试场景；
+- 请求体里的问题先过 `SafetyGate.check_input`，拦截时返回 400，不建会话；
+- 返回的 `trajectory` 就是 `build_trajectory()` 的结果，前端不需要再解析事件。
+
 ## CLI
 
 ```bash
