@@ -1,4 +1,4 @@
-# 可恢复 Agent 会话（0.16.0）
+# 可恢复 Agent 会话（0.16.0；0.17.0 加 Action/Observation 协议）
 
 这一层把 M1 的同步 `AgentRuntime.run()` 拆成两件事：
 
@@ -63,6 +63,44 @@ prepare ──> step ──> ... ──> finalize
 - `EventStore` 用临时文件 + `os.replace` 原子写事件；session id 只允许字母、数字、`_.-`，拒绝路径分隔符。
 - `AgentController.restore(runtime, store, session_id)` 从 `state.json` 恢复 facts/steps/待确认决策；输入影像从 `image.png` 恢复。
 
+## Action / Observation 协议
+
+事件里的 `payload` 原本是无类型 dict：UI 和评测想知道"这一步做了什么、结果如何"，
+得再读一遍 controller 的逻辑。0.17.0 把这一层收进 `src/medvlm/agent/actions.py`：
+
+```python
+from medvlm.agent import Action, Observation, build_trajectory
+
+action = Action.from_payload(event.payload)        # tool / finalize / refuse
+step = trajectory.steps[0]
+step.action.tool                                    # "imaging.quality"
+step.observation.ok, step.observation.latency_ms    # True, 12.9
+step.observation.facts                              # ("quality",)
+```
+
+- `Action(type, tool, arguments, reason, phase)` 由 `Decision` 转换；`to_dict()` 与历史
+  payload 同形，所以旧会话目录、旧测试不用迁移。
+- `Observation(cause, tool, ok, summary, error, latency_ms, facts, data_keys)` 由
+  `ToolResult` 转换；`cause` 记录"这是对哪个 action 的观察"，和事件里的 `cause` 一致。
+- `build_trajectory(events)` 把事件列表还原成逐步的 action/observation 配对，并报告
+  一致性问题：`orphan_observation:<id>`（观察找不到动作）、
+  `duplicate_observation:<id>`（同一个动作出现两次观察）、
+  `action_without_observation:<id>`（动作没有结果，被 reject 的除外）。
+- `load_trajectory(store, session_id)` 直接从会话目录读。
+- 只读、纯函数：不重新执行工具、不依赖 PIL/模型，测试和 Web 可共用。
+
+```bash
+# 列出所有会话（state / status / 步数 / 事件数 / 轨迹是否一致）
+python -m medvlm agent sessions --events data/workflow/agent_sessions
+
+# 重建并检查一次会话：逐步打印 action -> observation
+python -m medvlm agent replay \
+  --session sess-58bb96c3da8f \
+  --events data/workflow/agent_sessions
+```
+
+`agent replay` 在轨迹不一致时返回 1（`--json` 输出完整结构），可以直接接进 CI。
+
 ## CLI
 
 ```bash
@@ -115,4 +153,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`；全量 445 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 463 passed / 2 skipped。

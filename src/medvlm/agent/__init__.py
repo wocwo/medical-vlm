@@ -3,6 +3,7 @@
 对外只暴露运行时、Planner 与注册表；具体工具在 ``tools.py``。
 """
 
+from medvlm.agent.actions import Action, Observation, Trajectory, build_trajectory, load_trajectory
 from medvlm.agent.budget import Budget, BudgetExceeded
 from medvlm.agent.controller import AgentController, ControllerState
 from medvlm.agent.events import Event, EventSource, EventStore, EventType
@@ -16,6 +17,7 @@ from medvlm.agent.tools import build_default_registry
 from medvlm.agent.types import AgentResult, Decision, Fact, Phase, StepRecord, ToolResult
 
 __all__ = [
+    "Action",
     "AgentContext",
     "AgentController",
     "AgentResult",
@@ -31,6 +33,7 @@ __all__ = [
     "Decision",
     "Fact",
     "LLMPlanner",
+    "Observation",
     "Phase",
     "Planner",
     "PlannerUnavailable",
@@ -40,9 +43,12 @@ __all__ = [
     "ToolRegistry",
     "ToolResult",
     "ToolSpec",
+    "Trajectory",
     "allowed_actions",
     "build_default_registry",
+    "build_trajectory",
     "guard_decision",
+    "load_trajectory",
     "parse_decision",
     "parse_script",
 ]

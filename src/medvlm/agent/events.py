@@ -177,6 +177,16 @@ class EventStore:
     def count(self, session_id: str) -> int:
         return len(self.list(session_id))
 
+    def session_ids(self) -> list[str]:
+        """列出本事件目录下的会话 ID（只返回名字合法的目录）。"""
+        if not self.root.exists():
+            return []
+        return sorted(
+            path.name
+            for path in self.root.iterdir()
+            if path.is_dir() and _SESSION_ID_RE.match(path.name)
+        )
+
     def clear(self, session_id: str) -> None:
         sid = validate_session_id(session_id)
         with self._lock:

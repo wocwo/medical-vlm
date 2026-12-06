@@ -2116,3 +2116,72 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 - 跨段矛盾（同一份报告里“低密度”与“高密度”并存）仍未解决，是下一个候选；
 - 复核台可以显示“为什么降级”（从 `verification.checks` 渲染），补上正文里
   被删掉的那层信息。
+
+## 38. 2026-12-06 / 0.17.0 / P1：Action/Observation 协议与轨迹重建
+
+### 背景
+
+0.16.0 的事件流解决了“会话不丢”，但 `payload` 还是随手拼的 dict：`agent/controller.py`
+里 `{"action": ..., "tool": ..., "arguments": ..., "reason": ..., "phase": ...}`
+和 `_record_observation()` 里的 `{"tool", "ok", "summary", ...}` 各写一遍。
+结果是三处重复：controller 写一次、测试读一次、将来 Web 再读一次；任何一处改字段，
+另外两处静默错位。轨迹也只是“事件按时间排开”，没有“这个 observation 对应哪个 action”
+的协议级检查。
+
+### 尝试
+
+- 新增 `src/medvlm/agent/actions.py`：`Action` / `Observation` / `TrajectoryStep` /
+  `Trajectory` / `build_trajectory()` / `load_trajectory()`。`to_dict()` 保持历史 payload
+  同形，旧会话目录、旧测试都不用迁移。
+- `AgentController` 改为用 `Action.from_decision(...).to_dict()` 和
+  `Observation.from_tool_result(...).to_dict()` 写事件，payload 只有一个来源。
+- `EventStore` 加 `session_ids()`；CLI 加 `agent sessions` 与 `agent replay`。
+- 轨迹一致性规则三条：`orphan_observation`（观察的 cause 找不到动作）、
+  `duplicate_observation`（同一动作两次观察）、`action_without_observation`
+  （动作没有结果，被 reviewer reject 的除外）。
+
+### 结果
+
+- 全量 **463 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 新增 `tests/test_agent_actions.py` 9 条：payload 往返、legacy `type` 键、Observation
+  数值/字段保持、真实 controller 会话的配对、孤儿/重复/缺失三类问题、confirm 与
+  reject 标记、`session_ids()` 只列合法目录。
+- `agent replay` 在真实 mock 会话上输出 5 步：
+
+  ```text
+  #1  tool     imaging.quality    ok=True     12.9ms  质量检查：ok（未发现明显质量问题）
+  #2  tool     imaging.measure    ok=True      3.0ms  测量 9 个 ROI：最高 CT 值 80.0 HU，...
+  #3  tool     rag.search         ok=True      0.4ms  检索到 3 条，按预算选用 3 条
+  #4  tool     safety.red_flags   ok=True      0.0ms  未在题干中发现危险信号词
+  #5  finalize -                  ok=True      3.8ms  已生成报告
+      confirmed by reviewer
+  轨迹一致
+  ```
+
+- 顺手修了 0.16.0 的 `TrajectoryStep` 初值问题（`observation` 给了默认 `None`），以及
+  reject 后没有 `finished` 事件时 `status` 推导为空的问题。
+
+### 取舍
+
+- **不引入 OpenHands 的 Runtime 层**：它的 Runtime 是为了隔离 shell/browser/Docker；
+  我们的工具是只读、进程内、无副作用，先补协议和轨迹，不补沙箱。
+- **payload 不加 `id` 字段**：事件本身已经有自增 `id` 和 `cause`，再加一层会让旧事件
+  文件对不上；`Action/observation` 的关联完全靠事件的 `cause`。
+- **`agent replay` 只读不重跑**：重跑工具需要影像和模型，属于“评测执行器”，不是
+  “轨迹检查器”；两者分开，检查器可以在 CI 里对任意历史会话跑。
+- **拒绝的动作不算缺观察**：reviewer reject 后本来就不会有 observation，把它计成
+  “不一致”会把正常的人工流程误报成 bug。
+
+### 面试一句
+
+> 我给 Agent 补的第一层不是多 Agent，而是把“动作”和“观察”做成有类型的协议，
+> 让事件流自己就能回答“这一步做了什么、结果是什么、有没有配对”——
+> 这样 UI、评测和恢复读的是同一份事实，而不是各自再解析一遍 dict。
+
+### 下一步
+
+- 把 `build_trajectory` 接进 `/pilot` 详情页：每一步显示 action → observation →
+  事实 key，而不是只有一份 trace 文本；
+- `/clinic` 与 `/pilot` 的现有请求路径接 `AgentController`（P1 的后半段），
+  让 Web 会话和 CLI 会话共用同一套事件；
+- 然后才是 P2：`AgentDelegateAction` + 一个父/子 controller 的最小委托闭环。

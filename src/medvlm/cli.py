@@ -208,6 +208,23 @@ def build_parser() -> argparse.ArgumentParser:
     reviews_sub.add_parser("next", parents=[reviews_common], help="取最早一条待复核")
     reviews_sub.add_parser("stats", parents=[reviews_common], help="队列统计")
 
+    agent_sessions = agent_sub.add_parser(
+        "sessions",
+        parents=[common],
+        help="列出事件会话（可恢复 / 可重放）",
+    )
+    agent_sessions.add_argument("--events", default="data/workflow/agent_sessions")
+    agent_sessions.add_argument("--json", action="store_true", help="以 JSON 输出")
+
+    agent_replay = agent_sub.add_parser(
+        "replay",
+        parents=[common],
+        help="重建一次会话的 Action/Observation 轨迹并检查一致性",
+    )
+    agent_replay.add_argument("--events", default="data/workflow/agent_sessions")
+    agent_replay.add_argument("--session", required=True, help="会话 ID")
+    agent_replay.add_argument("--json", action="store_true", help="以 JSON 输出")
+
     case = subparsers.add_parser("case", help="M2 纵向病例工作流（LangGraph）")
     case_sub = case.add_subparsers(dest="case_command", required=True)
     case_common = argparse.ArgumentParser(add_help=False)
@@ -448,6 +465,10 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
         return _cmd_agent_review(args)
     if args.agent_command == "reviews":
         return _cmd_agent_reviews(args)
+    if args.agent_command == "sessions":
+        return _cmd_agent_sessions(args)
+    if args.agent_command == "replay":
+        return _cmd_agent_replay(args)
 
     from medvlm.adapters import resolve_models
     from medvlm.agent import (
@@ -713,6 +734,87 @@ def _cmd_agent_reviews(args: argparse.Namespace) -> int:
         )
     return 0
 
+
+
+def _cmd_agent_sessions(args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from medvlm.agent import EventStore, build_trajectory
+
+    store = EventStore(Path(args.events))
+    rows = []
+    for session_id in store.session_ids():
+        trajectory = build_trajectory(store.list(session_id))
+        rows.append(
+            {
+                "session_id": session_id,
+                "state": trajectory.state or "unknown",
+                "status": trajectory.status or "-",
+                "steps": len(trajectory.steps),
+                "events": trajectory.event_count,
+                "ok": trajectory.ok,
+            }
+        )
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        print(f"没有事件会话：{args.events}")
+        return 0
+    print(f"{'session':<32}  {'state':<22}  {'status':<14}  steps  events  ok")
+    for row in rows:
+        print(
+            f"{row['session_id']:<32}  {row['state']:<22}  {row['status']:<14}  "
+            f"{row['steps']:>5}  {row['events']:>6}  {row['ok']}"
+        )
+    return 0
+
+
+def _cmd_agent_replay(args: argparse.Namespace) -> int:
+    import json
+    from pathlib import Path
+
+    from medvlm.agent import EventStore, load_trajectory
+
+    store = EventStore(Path(args.events))
+    if args.session not in store.session_ids():
+        print(f"没有这个会话：{args.session}（--events {args.events}）")
+        return 2
+    trajectory = load_trajectory(store, args.session)
+    if args.json:
+        print(json.dumps(trajectory.to_dict(), ensure_ascii=False, indent=2))
+        return 0 if trajectory.ok else 1
+
+    print(
+        f"会话 {trajectory.session_id}  state={trajectory.state or 'unknown'}  "
+        f"status={trajectory.status or '-'}  events={trajectory.event_count}"
+    )
+    for step in trajectory.steps:
+        action = step.action
+        tool = action.tool if action.type == "tool" else "-"
+        head = f"#{step.index + 1:<2} {action.type:<8} {tool or '-':<18}"
+        if step.rejected:
+            print(f"{head} rejected")
+            continue
+        observation = step.observation
+        if observation is None:
+            print(f"{head} <no observation>")
+            continue
+        detail = observation.error or observation.summary
+        print(
+            f"{head} ok={observation.ok!s:<5} {observation.latency_ms:>7.1f}ms  "
+            f"{detail[:80]}"
+        )
+        if step.confirmed:
+            print(f"{'':<6}confirmed by reviewer")
+    if trajectory.problems:
+        print("问题：")
+        for problem in trajectory.problems:
+            print(f"  - {problem}")
+        return 1
+    print("轨迹一致")
+    return 0
 
 
 def _cmd_case(args: argparse.Namespace, settings: Settings) -> int:

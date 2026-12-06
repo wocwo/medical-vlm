@@ -23,6 +23,7 @@ from typing import Any
 
 from PIL import Image
 
+from medvlm.agent.actions import Action, Observation
 from medvlm.agent.budget import BudgetExceeded
 from medvlm.agent.events import Event, EventSource, EventStore, EventType, new_session_id
 from medvlm.agent.runtime import AgentRuntime, RuntimeSession, StepOutcome
@@ -228,13 +229,7 @@ class AgentController:
                 self.session_id,
                 EventType.ACTION,
                 EventSource.AGENT,
-                {
-                    "action": outcome.decision.action,
-                    "tool": outcome.decision.tool,
-                    "arguments": outcome.decision.arguments,
-                    "reason": outcome.decision.reason,
-                    "phase": outcome.decision.phase.value,
-                },
+                Action.from_decision(outcome.decision).to_dict(),
             )
         if outcome.result is not None:
             self._record_observation(outcome.result, cause=action_event.id if action_event else None)
@@ -392,19 +387,12 @@ class AgentController:
         )
 
     def _record_observation(self, result: ToolResult, *, cause: int | None) -> None:
+        observation = Observation.from_tool_result(result, cause=cause)
         self.store.append(
             self.session_id,
             EventType.OBSERVATION,
             EventSource.RUNTIME,
-            {
-                "tool": result.tool,
-                "ok": result.ok,
-                "summary": result.summary,
-                "error": result.error,
-                "latency_ms": round(result.latency_ms, 1),
-                "facts": [fact.key for fact in result.facts],
-                "data_keys": sorted(result.data),
-            },
+            observation.to_dict(),
             cause=cause,
         )
 
