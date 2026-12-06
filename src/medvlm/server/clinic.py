@@ -216,7 +216,7 @@ claim 级证据与人工签字。所有页面都是研究原型，不替代医�
 <div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
 <div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
 <div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
-<div class="stat"><b>491</b><span>自动化测试</span></div>
+<div class="stat"><b>492</b><span>自动化测试</span></div>
 <div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
 <p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
 
@@ -331,7 +331,7 @@ document.getElementById('agentRun').addEventListener('click', async () => {{
       const o = step.observation || {{}};
       return `#${{step.index + 1}} ${{step.action.type}} ${{step.action.tool || '-'}} -> ${{o.ok ? 'ok' : 'fail'}}  ${{(o.error || o.summary || '').slice(0, 80)}}`;
     }});
-    out.textContent = `会话 ${{data.session_id}}  status=${{data.status}}  safe_mode=${{data.safe_mode}}\n` + steps.join('\n');
+    out.textContent = `会话 ${{data.session_id}}  status=${{data.status}}  safe_mode=${{data.safe_mode}}\n` + steps.join('\\n');
   }} catch (e) {{ out.textContent = '会话失败：' + e.message; }}
   finally {{ button.disabled = false; }}
 }});
@@ -347,7 +347,7 @@ document.getElementById('agentStream').addEventListener('click', async () => {{
     const r = await fetch('/clinic/agent/stream', {{method:'POST', body}});
     const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
     out.textContent = `会话 ${{data.session_id}}（SSE 推送中）\n`;
-    const append = (line) => {{ out.textContent += line + '\n'; out.scrollTop = out.scrollHeight; }};
+    const append = (line) => {{ out.textContent += line + '\\n'; out.scrollTop = out.scrollHeight; }};
     const source = new EventSource(data.stream);
     source.addEventListener('action', (event) => {{
       const d = JSON.parse(event.data);

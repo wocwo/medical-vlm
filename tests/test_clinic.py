@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import io
+import re
+import shutil
+import subprocess
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
@@ -281,3 +285,20 @@ def test_clinic_agent_stream_pushes_events(tmp_path) -> None:
     detail = client.get(f"/clinic/agent/sessions/{session_id}").json()
     assert detail["trajectory"]["problems"] == []
     assert client.get("/clinic/agent/sessions/sess-missing/stream").status_code == 404
+
+def _page_script(page: str) -> str:
+    match = re.search(r"<script>(.*?)</script>", page, re.S)
+    assert match is not None
+    return match.group(1)
+
+
+def test_clinic_page_script_parses(tmp_path) -> None:
+    """页面脚本一旦有语法错误，整段 JS 都不会执行，所有按钮看起来都“点不动”。"""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("需要 node 才能校验前端脚本")
+    script = _page_script(_client().get("/clinic").text)
+    path = tmp_path / "page.js"
+    path.write_text(script, encoding="utf-8")
+    result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

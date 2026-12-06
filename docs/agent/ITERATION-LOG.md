@@ -2590,3 +2590,20 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 
 - 简历口径统一（`D:\dji\dji\jianli\resume.tex` 里还写 392 tests，缺 SSE/事件流/委托/超时/黄金轨迹）；
 - 之后可做：`/pilot` 与事件流的双向链接、跨段矛盾检查、真实模型上的 R4 对照。
+
+## §48　2026-12-07 / 0.26.1 / 前端脚本语法错误导致所有按钮失效
+
+**背景**：有人试用 `/clinic` 时反馈"点按钮没反应"。
+
+**排查**：把页面 `<script>` 抽出来跑 `node --check`，直接报
+`SyntaxError: Invalid or unexpected token`。根因是 `clinic.py` 的页面模板是 Python f-string，
+JS 里写 `'\n'` 时被 Python 先解释成真实换行，于是 `steps.join('` 后面断行、单引号字符串
+未闭合，**整段脚本解析失败，所有事件绑定都不会执行**——所以不是某个按钮坏，是全部不响应。
+
+**修复**：两处改成 `'\\n'`（`steps.join` 与 SSE 的 `append`）。教训是"模板字符串里嵌
+另一种语言的转义"要和宿主语言的转义规则对齐。
+
+**验证**：`tests/test_clinic.py::test_clinic_page_script_parses` 用 `node --check`
+把临床页脚本当契约测（没装 node 自动跳过）；全量 492 passed / 2 skipped。
+
+**面试一句**：前端"全都没反应"这类现象，先怀疑一个语法错误把整段脚本带崩，而不是逐个按钮查事件。
