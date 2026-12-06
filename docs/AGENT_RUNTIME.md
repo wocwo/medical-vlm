@@ -120,6 +120,44 @@ GET  /clinic/agent/sessions/{id}   # 单会话完整轨迹（含 problems）
 - 请求体里的问题先过 `SafetyGate.check_input`，拦截时返回 400，不建会话；
 - 返回的 `trajectory` 就是 `build_trajectory()` 的结果，前端不需要再解析事件。
 
+## 实时推送：SSE
+
+阻塞版要等整轮跑完才返回；想让页面“边跑边看”，用两个端点：
+
+```text
+POST /clinic/agent/stream                        # 同样的 multipart，立刻返回
+  -> {session_id, status: "running", stream: "/clinic/agent/sessions/{id}/stream"}
+
+GET  /clinic/agent/sessions/{id}/stream          # text/event-stream
+```
+
+事件帧就是事件文件本身，一帧三行：
+
+```text
+id: 3
+event: observation
+data: {"id": 3, "type": "observation", "cause": 2, "payload": {"tool": "imaging.quality", ...}}
+```
+
+- 流里发的是**已落盘**的事件：后台线程照常写 `events/{id}.json`，端点只是
+  “读到哪推到哪”，所以断线后带 `Last-Event-ID: 3`（或 `?after=3`）能续传；
+- 结束帧是 `event: end` / `data: {}`；会话出错时先发 `event: error`，
+  再发 `end`，错误不会变成 500；
+- 空闲超过 10 秒发一次注释帧 `: ping`，防止代理掐连接；整条流最多挂 300 秒；
+- 浏览器侧用 `new EventSource(stream)`，监听 `action`/`observation`/`finished`/`end`
+  即可；`/clinic` 卡片的“实时运行（SSE）”按钮就是这么写的。
+
+Python 侧等价于：
+
+```python
+import httpx
+
+with httpx.stream("GET", url) as response:
+    for line in response.iter_lines():
+        if line.startswith("event: "):
+            print(line)
+```
+
 ## CLI
 
 ```bash
@@ -198,4 +236,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 472 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 473 passed / 2 skipped。

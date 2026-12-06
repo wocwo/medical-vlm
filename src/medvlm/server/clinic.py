@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import io
 import json
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
@@ -30,6 +32,21 @@ from medvlm.tools.imaging import ImagingToolkit
 
 _MAX_MESSAGES = 20
 _MAX_CONTENT = 2000
+#: 正在后台跑的 Agent 会话：``session_id -> {"done": bool, "error": str | None}``。
+#: 只用来让 SSE 流知道“跑完了、可以收尾”，事件本身仍以磁盘上的事件文件为准。
+_AGENT_RUNS: dict[str, dict[str, Any]] = {}
+_AGENT_RUNS_LOCK = threading.Lock()
+
+
+def _prune_agent_runs() -> None:
+    """只保留最近若干条后台运行状态；事件本身以磁盘为准，状态丢了也不影响回放。"""
+    if len(_AGENT_RUNS) < 100:
+        return
+    for key in [k for k, v in _AGENT_RUNS.items() if v.get("done")][:50]:
+        _AGENT_RUNS.pop(key, None)
+
+#: SSE 最长挂多久（秒）；有界工具循环本身的墙钟预算是 180s，留余量。
+_AGENT_STREAM_LIMIT_S = 300.0
 
 
 class Message(BaseModel):
@@ -188,17 +205,18 @@ claim 级证据与人工签字。所有页面都是研究原型，不替代医�
 <pre class="out" id="imageOut">选择一张图，运行一个工具；图片只在内存中处理，不落盘。</pre>
 </div>
 
-<div class="card"><h2>Agent 会话（可重放）</h2><p class="sub">规则 Planner 跑有界工具循环：每一步 action/observation 先写事件再进下一步，会话可回放、可审计。</p>
+<div class="card"><h2>Agent 会话（可重放）</h2><p class="sub">规则 Planner 跑有界工具循环：每一步 action/observation 先写事件再进下一步，会话可回放、可审计。「实时运行」用 SSE 逐步推送事件，不用等整轮跑完。</p>
 <div class="row"><input type="file" id="agentFile" accept="image/png,image/jpeg">
 <input id="agentQuestion" placeholder="例如：这张头颅 CT 有没有出血征象？" autocomplete="off">
-<button id="agentRun">运行会话</button></div>
-<pre class="out" id="agentOut">选择一张图后运行；会返回会话 id 和逐步的工具调用，可用 /clinic/agent/sessions/{id} 取回完整轨迹。</pre>
+<button id="agentRun">运行会话</button>
+<button id="agentStream">实时运行（SSE）</button></div>
+<pre class="out" id="agentOut">选择一张图后运行；「运行会话」等整轮结束返回，「实时运行」边跑边推事件。</pre>
 </div>
 
 <div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
 <div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
 <div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
-<div class="stat"><b>472</b><span>自动化测试</span></div>
+<div class="stat"><b>473</b><span>自动化测试</span></div>
 <div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
 <p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
 
@@ -316,6 +334,45 @@ document.getElementById('agentRun').addEventListener('click', async () => {{
     out.textContent = `会话 ${{data.session_id}}  status=${{data.status}}  safe_mode=${{data.safe_mode}}\n` + steps.join('\n');
   }} catch (e) {{ out.textContent = '会话失败：' + e.message; }}
   finally {{ button.disabled = false; }}
+}});
+document.getElementById('agentStream').addEventListener('click', async () => {{
+  const file = document.getElementById('agentFile').files && document.getElementById('agentFile').files[0];
+  const out = document.getElementById('agentOut');
+  const button = document.getElementById('agentStream');
+  if (!file) {{ out.textContent = '请先选择一张图片。'; return; }}
+  button.disabled = true; out.textContent = '正在建立会话…';
+  try {{
+    const body = new FormData(); body.append('file', file);
+    body.append('question', document.getElementById('agentQuestion').value);
+    const r = await fetch('/clinic/agent/stream', {{method:'POST', body}});
+    const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
+    out.textContent = `会话 ${{data.session_id}}（SSE 推送中）\n`;
+    const append = (line) => {{ out.textContent += line + '\n'; out.scrollTop = out.scrollHeight; }};
+    const source = new EventSource(data.stream);
+    source.addEventListener('action', (event) => {{
+      const d = JSON.parse(event.data);
+      append(`#${{d.id}} action ${{d.payload.action}} ${{d.payload.tool || ''}}`);
+    }});
+    source.addEventListener('observation', (event) => {{
+      const d = JSON.parse(event.data);
+      const o = d.payload;
+      append(`#${{d.id}} observation ${{o.ok ? 'ok' : 'fail'}} ${{(o.error || o.summary || '').slice(0, 80)}}`);
+    }});
+    source.addEventListener('finished', (event) => {{
+      const d = JSON.parse(event.data);
+      append(`完成：status=${{d.payload.status}} safe_mode=${{d.payload.safe_mode}}`);
+    }});
+    source.addEventListener('end', () => {{
+      source.close();
+      append('（事件流结束，完整报告见会话详情或复核台）');
+      button.disabled = false;
+    }});
+    source.onerror = () => {{
+      source.close();
+      append('（连接中断；事件已落盘，可重连从 Last-Event-ID 续上）');
+      button.disabled = false;
+    }};
+  }} catch (e) {{ out.textContent = '会话失败：' + e.message; button.disabled = false; }}
 }});
 </script></body></html>"""
 
@@ -457,6 +514,42 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             "tool": result.as_dict(),
         }
 
+    async def agent_input(file: UploadFile, question: str) -> tuple[Image.Image, str, Any]:
+        """两个入口（阻塞式 / SSE）共用的读图 + 输入安全检查。"""
+        raw = await file.read(_MAX_IMAGE_BYTES + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="空图片")
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="图片超过 8MB")
+        try:
+            image = Image.open(io.BytesIO(raw))
+            image.load()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法读取图片：{exc}") from exc
+        text = question.strip() or "这张影像有无异常征象？"
+        decision = safety_gate.check_input(text)
+        if decision.blocked:
+            raise blocked_error(decision)
+        return image, decision.redacted_text or text, decision
+
+    def run_controller(controller: Any, session_id: str) -> None:
+        """后台跑完一个会话；结束后在 ``_AGENT_RUNS`` 里标记，供 SSE 收尾。"""
+        from medvlm.agent import ControllerState
+
+        try:
+            while controller.state is ControllerState.RUNNING:
+                outcome = controller.step()
+                if outcome is not None and outcome.requires_confirmation:
+                    controller.confirm()
+            controller.save()
+        except Exception as exc:  # noqa: BLE001 - 会话失败要写进流里，而不是 500
+            with _AGENT_RUNS_LOCK:
+                _AGENT_RUNS[session_id]["error"] = f"{type(exc).__name__}: {exc}"
+        finally:
+            controller.close()
+            with _AGENT_RUNS_LOCK:
+                _AGENT_RUNS[session_id]["done"] = True
+
     def agent_runtime(planner: str) -> Any:
         """懒加载 AgentRuntime；模型/索引没准备好时按 503 处理。"""
         from medvlm.agent import RulePlanner
@@ -496,28 +589,14 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
         """把一次影像分析跑成可重放的 Agent 会话（P1：Web 与会话共用事件流）。"""
         from medvlm.agent import AgentController, ControllerState, build_trajectory
 
-        raw = await file.read(_MAX_IMAGE_BYTES + 1)
-        if not raw:
-            raise HTTPException(status_code=400, detail="空图片")
-        if len(raw) > _MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=413, detail="图片超过 8MB")
-        try:
-            image = Image.open(io.BytesIO(raw))
-            image.load()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"无法读取图片：{exc}") from exc
-
-        text = question.strip() or "这张影像有无异常征象？"
-        decision = safety_gate.check_input(text)
-        if decision.blocked:
-            raise blocked_error(decision)
+        image, text, decision = await agent_input(file, question)
 
         controller = AgentController(
             agent_runtime(planner),
             agent_store(),
             confirmation_mode=not auto_confirm,
         )
-        controller.start(image, decision.redacted_text or text)
+        controller.start(image, text)
         try:
             while controller.state is ControllerState.RUNNING:
                 outcome = controller.step()
@@ -543,6 +622,103 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             "verification": result.verification,
             "trajectory": trajectory.to_dict(),
         }
+
+    @router.post("/clinic/agent/stream")
+    async def clinic_agent_stream(
+        file: UploadFile = File(...),
+        question: str = Form(""),
+        planner: str = Form("rule"),
+        auto_confirm: bool = Form(True),
+    ) -> dict[str, Any]:
+        """启动一次会话并立刻返回 ``session_id``；事件由 SSE 端点增量推送。"""
+        from medvlm.agent import AgentController
+
+        image, text, decision = await agent_input(file, question)
+        controller = AgentController(
+            agent_runtime(planner),
+            agent_store(),
+            confirmation_mode=not auto_confirm,
+        )
+        controller.start(image, text)
+        session_id = controller.session_id
+        with _AGENT_RUNS_LOCK:
+            _prune_agent_runs()
+            _AGENT_RUNS[session_id] = {"done": False, "error": None}
+        threading.Thread(
+            target=run_controller,
+            args=(controller, session_id),
+            name=f"agent-{session_id}",
+            daemon=True,
+        ).start()
+        if decision.flags:
+            audit_event(
+                audit_path,
+                {"event": "agent", "route": "imaging", **decision.audit_dict()},
+            )
+        return {
+            "session_id": session_id,
+            "status": "running",
+            "stream": f"/clinic/agent/sessions/{session_id}/stream",
+            "disclaimer": DISCLAIMER,
+        }
+
+    @router.get("/clinic/agent/sessions/{session_id}/stream")
+    def clinic_agent_session_stream(
+        session_id: str,
+        request: Request,
+        after: int = 0,
+    ) -> StreamingResponse:
+        """Server-Sent Events：把会话事件按 ``id`` 增量推给浏览器，直到会话结束。
+
+        事件已经在磁盘上（``events/{id}.json``），这里只负责“读到哪推到哪”，
+        所以断线重连可以带 ``Last-Event-ID`` 或 ``?after=`` 从上次的位置续上。
+        """
+        from medvlm.agent import EventType
+
+        store = agent_store()
+        if session_id not in store.session_ids():
+            raise HTTPException(status_code=404, detail="没有这个会话")
+        try:
+            after = max(after, int(request.headers.get("Last-Event-ID") or 0))
+        except ValueError:
+            after = 0
+
+        def generate():
+            last = after
+            deadline = time.monotonic() + _AGENT_STREAM_LIMIT_S
+            last_beat = time.monotonic()
+            while True:
+                events = store.list(session_id, after=last)
+                finished = False
+                for event in events:
+                    last = event.id
+                    data = json.dumps(event.to_dict(), ensure_ascii=False, default=str)
+                    yield f"id: {event.id}\nevent: {event.type}\ndata: {data}\n\n"
+                    if event.type == EventType.FINISHED:
+                        finished = True
+                if finished:
+                    break
+                with _AGENT_RUNS_LOCK:
+                    run = dict(_AGENT_RUNS.get(session_id) or {})
+                if run.get("done") and not events:
+                    if run.get("error"):
+                        yield f"event: error\ndata: {json.dumps({'error': run['error']}, ensure_ascii=False)}\n\n"
+                    break
+                now = time.monotonic()
+                if now > deadline:
+                    yield 'event: error\ndata: {"error": "stream timeout"}\n\n'
+                    break
+                if now - last_beat > 10.0:
+                    last_beat = now
+                    yield ": ping\n\n"
+                time.sleep(0.1)
+            yield "event: end\ndata: {}\n\n"
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @router.get("/clinic/agent/sessions")
     async def clinic_agent_sessions(limit: int = 20) -> dict[str, Any]:

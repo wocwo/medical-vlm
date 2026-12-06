@@ -2283,3 +2283,57 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 - SSE：`events/*.json` 已是增量文件，可 tail 出来实时推 step；
 - P2：`AgentDelegateAction` + 父/子 controller 的最小委托闭环；
 - 简历：等 P1/P2 收口后再统一改口径（当前简历里的 392 tests 需改为 472）。
+
+## 41. 2026-12-06 / 0.20.0 / SSE：工作台边跑边看
+
+### 背景
+
+0.18.0 把 `/clinic` 接到 controller，0.19.0 让 `/pilot` 能回答草稿来源，但两条链路都是
+“跑完才返回”：页面在整轮期间只有一句“运行会话…”，演示时看不到这一步在测什么，
+也看不出哪一步慢。事件在 0.17.0 起已经是按 id 递增的独立文件，差一个增量传输层。
+
+### 尝试
+
+- `POST /clinic/agent/stream`：复用阻塞版同样的读图/安全检查，起一个 daemon 线程跑 controller，
+  立刻返回 `{session_id, status: "running", stream}`；模块级 `_AGENT_RUNS` 只记 `done/error`，
+  超过 100 条时清掉已完成的，避免长期跑内存涨。
+- `GET /clinic/agent/sessions/{id}/stream`：`StreamingResponse` 输出 `text/event-stream`，
+  按 `after` 游标增量读事件文件，每帧 `id:`/`event:`/`data:`；遇到 `finished` 发 `event: end`；
+  会话在后台跑但事件还没到时每 10 秒发一次 `: ping` 注释帧；整条流上限 300 秒。
+- 断线续传：`Last-Event-ID` 请求头或 `?after=` 查询参数，取两者较大值；测试断言
+  `Last-Event-ID: 2` 之后最小 `id` 是 3。
+- 错误路径：后台线程抛异常时写 `event: error` 再 `event: end`，不让浏览器收到 500 或空转；
+  事件文件仍是唯一事实来源，流的失败不影响会话可回放。
+- 前端：`/clinic` 卡片加“实时运行（SSE）”按钮，`new EventSource(stream)` 监听
+  `action`/`observation`/`finished`/`end`，逐行追加并自动滚到底；阻塞按钮保持原样，
+  两个入口并存便于对比。
+
+### 结果
+
+- 全量 **473 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 真实帧（mock 模型、一次四工具会话）：`session_started` → `action(imaging.quality)` →
+  `observation(ok=True, 14.6ms)` → … → `finished(status=completed)` → `end`，共 11 帧；
+  `content-type: text/event-stream; charset=utf-8`。
+- 新增 1 条测试：POST 后立刻 GET 流，断言三种事件与 `end`、`Last-Event-ID` 续传、
+  未知会话 404、流结束后轨迹 `problems == []`。
+
+### 取舍
+
+- **不引入事件总线/Redis**：事件文件就是状态，流只做“按 id tail”；进程重启后照样能重放，
+  实时和离线读的是同一份数据，不存在“实时一条路、回放另一条路”。
+- **不用 WebSocket**：服务端只有单向推送，SSE 走普通 HTTP、带自动重连和 `Last-Event-ID`，
+  演示时在浏览器 Network 面板里能直接看到每一帧。
+- **不做连接级背压/多订阅者管理**：单机 demo，每个连接自己 tail 文件，文件小、事件少；
+  真要多订阅者再上队列。
+- **`finished` 只给状态不给全文**：报告体已经在 `finalize` 的 observation 里，
+  结束帧再塞一份会让帧变大且重复；前端拿 `finished` 后调详情接口取报告。
+
+### 面试一句
+
+> 我把“实时”做成了对已有事件文件的增量读取，而不是另建一条推送通道——所以 SSE 断了
+> 不丢进度，重连带 `Last-Event-ID` 就能续上，实时看和事后回放看到的是同一串事实。
+
+### 下一步
+
+- P2：`AgentDelegateAction` + 父/子 controller 的最小委托闭环；
+- 简历：等 P1/P2 收口后统一改口径（当前简历里 392 tests 需改为 473，补 SSE 与事件流）； 
