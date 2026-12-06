@@ -142,9 +142,10 @@ class RagEngine:
         blocks: list[str] = []
         for hit in hits:
             excerpt = _excerpt(hit.document.text, self.settings.max_excerpt_chars)
+            location = _location(hit.document)
             block = (
                 f"[{len(used) + 1}] 标题：{hit.document.title}\n"
-                f"来源：{hit.document.source}\n"
+                f"来源：{location}\n"
                 f"内容：{excerpt}"
             )
             if blocks and sum(len(b) for b in blocks) + len(block) > budget:
@@ -169,6 +170,19 @@ class RagEngine:
     # ------------------------------------------------------------------ 元信息
     def stats(self) -> dict:
         return self.store.stats()
+
+
+def _location(document: KBDocument) -> str:
+    """把来源、版本、页码拼成可核对的定位串。"""
+
+    parts = [document.source]
+    if document.version:
+        parts.append(document.version)
+    if document.page is not None:
+        parts.append(f"p.{document.page}")
+    if document.section:
+        parts.append(document.section)
+    return " · ".join(part for part in parts if part)
 
 
 def _excerpt(text: str, max_chars: int) -> str:

@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-404%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-412%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -25,7 +25,8 @@
 - **真实的人工复核闭环**：API VLM 生成草稿 → FastAPI `/pilot` 队列 → 复核人改稿、approve/reject → SQLite 留 reviewer 与时间。
 - **DeepSeek 模拟医生短评**：没有真实 reader study 时，用 DeepSeek 只读报告文本与工具事实，生成结构化短评（决策/四维评分/是否覆盖），写入 sidecar 并在 `/pilot` 展示；**合成评审，不是真实医生**。
 - **医院工作台 demo**：`/clinic` 把预问诊（症状归一 + 红旗 + 缺失项）、知识库检索、临床助手和 `/pilot` 影像复核放在同一页；24 条演示知识、12 条种子检索 query，明确标注 `unreviewed`，不是 5000 份医院 SOP。
-- **可运行的证据，不是概念图**：`404 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **指南 PDF 页级导入**：manifest + PyMuPDF 清洗/分页/chunk，保留 `doc_id/page/section/version/license`；引用显示到 `p.N`，不再只给文档名。
+- **可运行的证据，不是概念图**：`412 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
 - **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
@@ -70,13 +71,47 @@ curl -s localhost:8080/clinic/preconsult -H 'Content-Type: application/json' \
 不是医学 benchmark。没有 PACS/HIS、RBAC、电子签名、多院部署和真实医生盲评；这些是
 参考项目里的落地能力，不是本仓库已完成的指标。详见 [docs/CLINIC.md](docs/CLINIC.md)。
 
+## 指南 PDF 页级导入（0.14.0，实验）
+
+真实指南/说明书全文通常有版权，所以仓库**不提交 PDF**，只提供导入器和 manifest 规范。
+先安装 PDF 解析可选依赖（默认安装不拉 PyMuPDF）：
+
+```bash
+pip install -e ".[pdf]"
+```
+
+把你有权使用的 PDF 放进 `data/guidelines/`，写一行 manifest，再导入：
+
+```bash
+python scripts/ingest_guidelines.py \
+  --manifest data/guidelines/manifest.jsonl \
+  --docs-dir data/guidelines \
+  --out data/guidelines/kb.jsonl \
+  --report reports/guideline_ingest.json
+```
+
+每条输出是 **PDF 一页内的一个 chunk**，带：
+
+- `page`：PDF 物理页码（从 1 开始）
+- `section`：该页最近的中文/数字标题
+- `doc_id/title/publisher/version/license/review_status`
+- `id`：`guide:<doc_id>:p<page>:c<chunk>`
+
+检索时 `[K1]` 会显示来源、版本、页码和章节。页眉页脚/孤立页码在切块前清掉；
+扫描版 PDF 需要先 OCR，扫描件不会被假装成有文本层。
+
+**当前边界**：仓库里还没有 10 份真实 PDF；`data/eval/resp_retrieval.jsonl` 的
+20 条 query 是在现有 24 条种子上做的回归（Hit@1/3/4 均为 1.000），**不是**
+真实指南 benchmark。真实评测至少需要 30–50 份授权 PDF、60–100 条医生标注
+query 和版本管理。详见 [data/guidelines/README.md](data/guidelines/README.md)。
+
 ## 30 秒跑起来（无需 GPU / 无需模型权重）
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 404 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 412 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -440,7 +475,7 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 404 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 412 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
 **限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
@@ -556,7 +591,7 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 [PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
 
 **验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
-空 reviewer/重复复核/越界影像/状态筛选）；全量 **404 passed / 2 skipped**。
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **412 passed / 2 skipped**。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 

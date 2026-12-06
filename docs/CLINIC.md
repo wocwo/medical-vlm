@@ -64,8 +64,30 @@ curl -X POST http://localhost:8080/clinic/assistant \
 
 ```bash
 python -m pytest tests/test_clinic.py -q
-python -m pytest -q          # 404 passed, 2 skipped
+python -m pytest -q          # 412 passed, 2 skipped
 ```
 
 `tests/test_clinic.py` 覆盖症状归一、单独胸痛不升级、红旗需要伴随症状、结构化字段、
 无依据拒答、低分不引用、页面渲染、两个 API、空输入、KB 统计。
+
+## 指南 PDF 页级导入（0.14.0）
+
+真实指南/说明书不提交仓库；只提交 `manifest.jsonl`，PDF 放在 `data/guidelines/`（gitignore）。
+
+```bash
+pip install -e ".[pdf]"
+python scripts/ingest_guidelines.py \
+  --manifest data/guidelines/manifest.jsonl \
+  --docs-dir data/guidelines \
+  --out data/guidelines/kb.jsonl \
+  --report reports/guideline_ingest.json
+python -m medvlm index --rebuild \
+  --kb data/guidelines/kb.jsonl \
+  --index-dir data/index/guidelines
+```
+
+导入后每条 chunk 带 `doc_id/page/section/version/publisher/license`；`/clinic/assistant` 的引用显示为
+`来源 · 版本 · p.N · 章节`。导入器只做文本层解析，扫描件需先 OCR；不会把 PDF 上传到云。
+
+`data/eval/resp_retrieval.jsonl` 是 20 条呼吸/PE query 的**基线回归**，`Hit@1/3/4 = 1.000` 只说明在
+现有 24 条种子上可复现，不是真实指南 benchmark；导入真实指南后应重建 query 并重跑。

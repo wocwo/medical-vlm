@@ -207,9 +207,12 @@ function renderPre(data) {{
 }}
 function renderCites(el, items) {{
   if (!items || !items.length) {{ el.innerHTML = '<p class="hint">本次没有命中可引用知识库条目。</p>'; return; }}
-  el.innerHTML = '<ul class="cites">' + items.map(c => '<li class="cite"><span class="lab">' + esc(c.label) +
-    '</span><b>' + esc(c.title) + '</b> <span class="src">' + esc(c.source) + ' · score ' + esc(c.score) +
-    '</span><div class="ex">' + esc(c.excerpt) + '</div></li>').join('') + '</ul>';
+  el.innerHTML = '<ul class="cites">' + items.map(c => {{
+    const loc = [c.source, c.version, c.page ? 'p.' + c.page : '', c.section].filter(Boolean).join(' · ');
+    return '<li class="cite"><span class="lab">' + esc(c.label) +
+      '</span><b>' + esc(c.title) + '</b> <span class="src">' + esc(loc) + ' · score ' + esc(c.score) +
+      '</span><div class="ex">' + esc(c.excerpt) + '</div></li>';
+  }}).join('') + '</ul>';
 }}
 async function sendTurn() {{
   const text = msg.value.trim(); if (!text) return;

@@ -61,3 +61,8 @@ wandb/
 # 临时文件
 *.log
 *.tmp
+
+# 指南/说明书全文与导入产物（版权内容不入库）
+data/guidelines/*.pdf
+data/guidelines/*.PDF
+data/guidelines/kb.jsonl

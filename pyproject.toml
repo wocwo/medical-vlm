@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "medvlm"
-version = "0.13.0"
+version = "0.14.0"
 description = "医学影像视觉语言模型的检索增强诊断服务（研究原型，非医疗器械）"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -46,6 +46,8 @@ embed = ["sentence-transformers>=2.7"]
 faiss = ["faiss-cpu>=1.7.4"]
 # DICOM 读取与脱敏
 dicom = ["pydicom>=2.4"]
+# 指南/说明书 PDF 页级导入
+pdf = ["pymupdf>=1.24"]
 # Web 演示界面
 ui = ["gradio>=4.44"]
 # 训练（LLaMA-Factory 路线，独立于推理主流程）

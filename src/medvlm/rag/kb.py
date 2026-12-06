@@ -28,6 +28,14 @@ class KBDocument(BaseModel):
     tags: list[str] = Field(default_factory=list)
     # 研究原型里的条目默认标记为“未审核”，UI 与文档需要显式提示
     review_status: str = "unreviewed"
+    # 指南/说明书导入后的页级定位信息；旧知识库没有这些字段时保持 None/空
+    doc_id: str = ""
+    page: int | None = None
+    section: str = ""
+    publisher: str = ""
+    published_at: str = ""
+    version: str = ""
+    license: str = ""
 
     @field_validator("title", "text")
     @classmethod

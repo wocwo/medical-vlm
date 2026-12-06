@@ -1,0 +1,20 @@
+{"id": "resp-ret-01", "query": "CTPA 上肺栓塞的直接征象有哪些？", "expected_ids": ["kb-lung-pe"], "note": "PE 直接征象"}
+{"id": "resp-ret-02", "query": "CTPA 肺栓塞的间接征象和右心 strain 表现", "expected_ids": ["kb-lung-pe"], "note": "PE 间接征象"}
+{"id": "resp-ret-03", "query": "肺栓塞 CTPA 检查的扫描时机和对比剂要点", "expected_ids": ["kb-lung-pe"], "note": "CTPA 技术"}
+{"id": "resp-ret-04", "query": "Lung-RADS 3 类肺结节怎么随访？", "expected_ids": ["kb-lung-nodule"], "note": "Lung-RADS 3"}
+{"id": "resp-ret-05", "query": "Lung-RADS 4A 类肺结节的处理原则", "expected_ids": ["kb-lung-nodule"], "note": "Lung-RADS 4A"}
+{"id": "resp-ret-06", "query": "部分实性肺结节的 CT 随访策略", "expected_ids": ["kb-lung-nodule"], "note": "部分实性结节"}
+{"id": "resp-ret-07", "query": "社区获得性肺炎的 CT 表现", "expected_ids": ["kb-lung-pneumonia"], "note": "CAP"}
+{"id": "resp-ret-08", "query": "大叶性肺炎和支气管肺炎在 CT 上怎么区分？", "expected_ids": ["kb-lung-pneumonia"], "note": "肺炎类型"}
+{"id": "resp-ret-09", "query": "张力性气胸的影像学表现", "expected_ids": ["kb-lung-pneumothorax"], "note": "张力性气胸"}
+{"id": "resp-ret-10", "query": "气胸在 CT 上的直接征象", "expected_ids": ["kb-lung-pneumothorax"], "note": "气胸 CT"}
+{"id": "resp-ret-11", "query": "纵隔窗的窗宽窗位一般怎么设置？", "expected_ids": ["kb-ct-window"], "note": "纵隔窗"}
+{"id": "resp-ret-12", "query": "肺窗和骨窗的窗宽窗位是多少？", "expected_ids": ["kb-ct-window"], "note": "肺窗/骨窗"}
+{"id": "resp-ret-13", "query": "AI 辅助影像诊断有哪些局限性和风险？", "expected_ids": ["kb-ai-limitations"], "note": "AI 风险"}
+{"id": "resp-ret-14", "query": "结构化影像报告应包含哪些部分？", "expected_ids": ["kb-report-structure"], "note": "报告结构"}
+{"id": "resp-ret-15", "query": "主动脉夹层 CTA 怎么鉴别真假腔？", "expected_ids": ["kb-aortic-dissection"], "note": "真假腔"}
+{"id": "resp-ret-16", "query": "Stanford A 型和 B 型主动脉夹层怎么分？", "expected_ids": ["kb-aortic-dissection"], "note": "Stanford 分型"}
+{"id": "resp-ret-17", "query": "急性脑出血在 CT 上的密度随时间怎么变化？", "expected_ids": ["kb-brain-ich"], "note": "脑出血时间"}
+{"id": "resp-ret-18", "query": "急性脑梗死早期 CT 有哪些征象？", "expected_ids": ["kb-brain-infarct"], "note": "脑梗死早期"}
+{"id": "resp-ret-19", "query": "脑肿瘤在 CT 增强上的表现", "expected_ids": ["kb-brain-tumor"], "note": "脑肿瘤"}
+{"id": "resp-ret-20", "query": "急诊胸痛 CT 上肺栓塞和主动脉夹层怎么区分？", "expected_ids": ["kb-lung-pe", "kb-aortic-dissection"], "note": "胸痛鉴别，两个条目都接受"}

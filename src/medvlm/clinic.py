@@ -136,6 +136,10 @@ def _citation(hit: Any, index: int) -> dict[str, Any]:
         "source": str(getattr(doc, "source", "") or ""),
         "score": round(float(getattr(hit, "score", 0.0) or 0.0), 4),
         "excerpt": str(getattr(doc, "text", "") or "")[:220],
+        "doc_id": str(getattr(doc, "doc_id", "") or ""),
+        "page": getattr(doc, "page", None),
+        "section": str(getattr(doc, "section", "") or ""),
+        "version": str(getattr(doc, "version", "") or ""),
     }
 
 
