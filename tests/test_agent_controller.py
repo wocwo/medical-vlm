@@ -7,7 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from medvlm.agent.controller import AgentController, ControllerState
-from medvlm.agent.events import EventStore, EventType
+from medvlm.agent.events import EventSource, EventStore, EventType
 from medvlm.agent.planner import RulePlanner, ScriptedPlanner
 from medvlm.agent.runtime import AgentRuntime
 from medvlm.agent.types import Decision, Phase
@@ -104,11 +104,57 @@ def test_controller_reject_stops_without_report(tmp_path: Path, settings, synthe
     while controller.state is ControllerState.RUNNING:
         controller.step()
     controller.reject("reviewer wants a re-read")
+    # 第一次拒绝只是回灌给 Planner，会话还能再规划一轮。
+    assert controller.state is ControllerState.RUNNING
 
+    while controller.state is ControllerState.RUNNING:
+        controller.step()
+    assert controller.state is ControllerState.AWAITING_CONFIRMATION
+    controller.reject("still wrong")
     assert controller.state is ControllerState.REJECTED
     assert controller.result().status == "rejected"
     decisions = [event for event in controller.events() if event.type == EventType.USER_DECISION]
-    assert decisions[-1].payload["decision"] == "reject"
+    assert [event.payload["decision"] for event in decisions] == ["reject", "reject"]
+
+
+def test_rejection_is_fed_back_to_the_planner(
+    tmp_path: Path, settings, synthetic_image
+) -> None:
+    controller = _controller(
+        tmp_path,
+        settings,
+        synthetic_image,
+        confirmation_mode=True,
+        planner=RulePlanner(),
+    )
+    while controller.state is ControllerState.RUNNING:
+        controller.step()
+    assert controller.state is ControllerState.AWAITING_CONFIRMATION
+    rejected_action = [e for e in controller.events() if e.type == EventType.ACTION][-1]
+
+    controller.reject("报告把正常说成出血")
+    assert controller.state is ControllerState.RUNNING
+    state = controller.session.state  # type: ignore[union-attr]
+    assert state.rejections == 1
+    assert state.last_rejection == "报告把正常说成出血"
+
+    feedback = [
+        event
+        for event in controller.events()
+        if event.type == EventType.OBSERVATION and event.source == EventSource.REVIEWER
+    ]
+    assert feedback
+    assert feedback[-1].payload["error"] == "user_rejected"
+    assert feedback[-1].cause == rejected_action.id
+
+    outcome = controller.step()
+    assert outcome is not None
+    assert outcome.requires_confirmation
+    assert outcome.decision is not None
+    # 重写的 finalize 带着复核意见，而不是原样再交一版。
+    assert "按复核意见重写" in outcome.decision.reason
+    assert "报告把正常说成出血" in outcome.decision.reason
+    assert controller.state is ControllerState.AWAITING_CONFIRMATION
 
 
 def test_controller_save_and_restore(tmp_path: Path, settings, synthetic_image):

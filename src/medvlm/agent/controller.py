@@ -65,6 +65,8 @@ class ControllerSnapshot:
     trace_path: str | None
     created_at: str
     updated_at: str
+    rejections: int = 0
+    last_rejection: str | None = None
 
 
 class AgentController:
@@ -78,12 +80,15 @@ class AgentController:
         session_id: str | None = None,
         confirmation_mode: bool = False,
         allow_delegate: bool = True,
+        max_rejections: int = 1,
     ) -> None:
         self.runtime = runtime
         self.store = store
         self.session_id = session_id or new_session_id()
         self.confirmation_mode = confirmation_mode
         self.allow_delegate = allow_delegate
+        # 复核拒绝后允许重规划的次数；超过就按“复核拒绝”终态收口。
+        self.max_rejections = max(0, max_rejections)
         self.session: RuntimeSession | None = None
         self._state = ControllerState.RUNNING
         self._pending_decision: Decision | None = None
@@ -194,6 +199,9 @@ class AgentController:
         controller.session = session
         controller._state = ControllerState(str(data.get("state") or ControllerState.RUNNING.value))
         controller._pending_decision = pending_decision
+        controller.max_rejections = max(0, int(data.get("max_rejections", 1) or 0))
+        session.state.rejections = int(data.get("rejections") or 0)
+        session.state.last_rejection = data.get("last_rejection")
         controller._created_at = str(data.get("created_at") or _now())
         controller._saved = True
         store.append(
@@ -295,22 +303,53 @@ class AgentController:
         return outcome
 
     def reject(self, reason: str = "reviewer rejected the pending action") -> None:
+        """把“被拒绝”作为一条 observation 回灌给 Planner，而不是直接终止。
+
+        拒绝次数用尽（默认 1 次）才进入 ``REJECTED`` 终态。这样医生否掉一版结论后，
+        Agent 下一轮能看到“上一版被否决、原因是什么”，再决定重写还是收口。
+        """
+
         if self._state is not ControllerState.AWAITING_CONFIRMATION:
             raise RuntimeError("no pending confirmation")
+        if self.session is None:
+            raise RuntimeError("controller not started")
+        action_id = self._pending_action_event_id
+        decision = self._pending_decision
         self.store.append(
             self.session_id,
             EventType.USER_DECISION,
             EventSource.REVIEWER,
-            {"decision": "reject", "reason": reason},
-            cause=self._pending_action_event_id,
+            {"decision": "reject", "reason": reason, "tool": decision.tool if decision else None},
+            cause=action_id,
         )
-        if self.session is not None:
-            self.session.state.finish("rejected", reason=reason)
-            self.session.trace.event("user_rejected", reason=reason)
+        state = self.session.state
+        state.rejections += 1
+        state.last_rejection = reason
+        # 回灌：让下一轮的 Planner 通过状态看到“这一步被人工否决”。
+        self.store.append(
+            self.session_id,
+            EventType.OBSERVATION,
+            EventSource.REVIEWER,
+            Observation(
+                cause=action_id,
+                tool="reviewer",
+                ok=False,
+                summary=f"复核拒绝：{reason}",
+                error="user_rejected",
+            ).to_dict(),
+            cause=action_id,
+        )
+        self.session.trace.event("user_rejected", reason=reason, step=state.step)
         self._pending_decision = None
         self._pending_action_event_id = None
-        self._state = ControllerState.REJECTED
-        self._record_state("rejected")
+        if state.rejections > self.max_rejections:
+            state.finish("rejected", reason=reason)
+            self._state = ControllerState.REJECTED
+            self._record_state("rejected")
+            self.save()
+            return
+        self._state = ControllerState.RUNNING
+        self._record_state("running")
         self.save()
 
     def pause(self) -> None:
@@ -362,6 +401,8 @@ class AgentController:
             trace_path=str(session.trace.path) if session.trace.path else None,
             created_at=self._created_at,
             updated_at=_now(),
+            rejections=state.rejections,
+            last_rejection=state.last_rejection,
         )
         _atomic_write_json(session_dir / "state.json", _asdict(snapshot))
         self._saved = True

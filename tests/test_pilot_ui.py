@@ -7,17 +7,29 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from medvlm.agent.events import EventSource, EventStore, EventType
 from medvlm.config import Settings, WorkflowSettings
 from medvlm.review import create_review, load_review
 from medvlm.review_store import ReviewStore
 from medvlm.server.pilot import create_pilot_router
 
 
-def _client(tmp_path: Path, *, allowed_roots: tuple[Path, ...] | None = None) -> tuple[TestClient, str, Path]:
+def _client(
+    tmp_path: Path,
+    *,
+    allowed_roots: tuple[Path, ...] | None = None,
+    session_id: str | None = None,
+) -> tuple[TestClient, str, Path]:
     image = tmp_path / "case.png"
     Image.new("RGB", (32, 32), "gray").save(image)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
+    provenance = None
+    if session_id is not None:
+        store = EventStore(tmp_path / "agent_sessions")
+        store.ensure_session(session_id)
+        store.append(session_id, EventType.SESSION_STARTED, EventSource.SYSTEM, {"question": "q"})
+        provenance = {"source": "agent_session", "session_id": session_id, "planner": "rule"}
     record = create_review(
         out_dir,
         report="AI draft report",
@@ -25,6 +37,7 @@ def _client(tmp_path: Path, *, allowed_roots: tuple[Path, ...] | None = None) ->
         prompt="describe",
         model="api-vlm:test",
         profile="cloud",
+        provenance=provenance,
     )
     db_path = tmp_path / "reviews.sqlite"
     with ReviewStore(db_path) as store:
@@ -77,6 +90,27 @@ def test_pilot_approve_with_edited_report(tmp_path: Path) -> None:
     assert (out_dir / "report.md").read_text(encoding="utf-8").strip() == "doctor edited final"
     with ReviewStore(tmp_path / "reviews.sqlite") as store:
         assert store.get(review_id)["status"] == "approved"
+
+
+def test_pilot_decision_is_written_to_the_agent_session(tmp_path: Path) -> None:
+    session_id = "sess-pilot-audit"
+    client, review_id, _ = _client(tmp_path, session_id=session_id)
+    response = client.post(
+        f"/pilot/{review_id}/review",
+        data={"action": "reject", "reviewer": "student-2", "note": "no evidence"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    store = EventStore(tmp_path / "agent_sessions")
+    decisions = [
+        event for event in store.list(session_id) if event.type == EventType.USER_DECISION
+    ]
+    assert decisions
+    assert decisions[-1].payload["decision"] == "reject"
+    assert decisions[-1].payload["reviewer"] == "student-2"
+    assert decisions[-1].payload["source"] == "pilot"
+    assert decisions[-1].source == EventSource.REVIEWER
 
 
 def test_pilot_reject_keeps_no_final_report(tmp_path: Path) -> None:

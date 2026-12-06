@@ -2388,3 +2388,45 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 
 - 简历：392 tests → 478，补 SSE / 事件流 / 委托三段；
 - 可选：把 delegate 接进 `/clinic`（例如“重新测量后再出报告”按钮）。
+
+## 43. 2026-12-06 / 0.22.0 / 复核拒绝回灌：让人工否决成为 Planner 看得见的一步
+
+### 背景
+
+0.16.1 起 `/pilot` 能看“草稿来源”，但复核结论只落 SQLite 和 `review.json`：会话重放看不到
+“医生否过这一版”。更严重的是 `AgentController.reject()` 直接把会话判死——Agent 没有任何机会
+按意见重写，HITL 变成了“闸门”而不是“反馈”。
+
+### 尝试
+
+- `reject()` 改为记两条事件：`USER_DECISION{decision: reject, reason, tool}` +
+  `OBSERVATION{tool: reviewer, ok: false, error: user_rejected}`，后者 `cause` 指向被拒的 action；
+- 状态加 `rejections` / `last_rejection`；只有 `rejections > max_rejections`（默认 1）才进 `REJECTED`；
+- `RulePlanner` 在 `last_rejection` 存在时输出“按复核意见重写：<原因>”的 finalize；
+- CLI 交互模式驳回后不再 `break`，继续循环等重写版再问一次；
+- `/pilot` 的 approve/reject 通过 `provenance.session_id` 追加 `USER_DECISION`
+  （`reviewer`/`note`/`review_id`/`source=pilot`）；没有 provenance 的旧记录不凭空生成会话。
+
+### 结果
+
+- 新增/更新 5 条测试（回灌观察、重写理由、二次拒绝终态、轨迹标记、pilot 写事件）；
+- 全量 **480 passed, 2 skipped**；`ruff check src tests scripts` 通过；
+- `build_trajectory` 里被拒步骤从“悬空 action”变成“有 observation 的 rejected 步骤”，`problems` 仍为空。
+
+### 取舍
+
+- **默认只允许重写一次**：规则/2B Planner 反复被拒说明证据不足，再循环只是烧 180s 预算；
+- **拒绝观察记 `tool=reviewer`**，不伪造临床工具：审计上区分“机器测量”与“人工判断”；
+- **`/pilot` 写事件是 best-effort**：审计写入失败只告警，不回滚已完成的复核——复核台停摆比少一条事件更糟；
+- **不回写会话状态**：会话是历史，复核是事后结论，两者通过 `review_id` 关联，避免篡改事件流。
+
+### 面试一句
+
+> 我把人工否决从“一个终止信号”变成了“一条带着原因的观察”：Agent 下一轮能看到被否的版本和
+> 原因再重写一次，而“谁、何时、因为什么否掉”也都留在同一个事件序列里。
+
+### 下一步
+
+- P3-b：给工具执行加超时/取消（`registry.execute` 目前同步，只能靠墙钟预算兜底）；
+- P3-c：stuck 检测从单一 `stall>=2` 扩展到重复工具/无新事实/原地打转；
+- 简历口径（392 → 480，补 SSE / 事件流 / 委托 / 复核回灌）。

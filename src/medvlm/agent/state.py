@@ -43,6 +43,10 @@ class AgentState:
     tool_counts: dict[str, int] = field(default_factory=dict)
     step: int = 0
     stall: int = 0
+    # 复核拒绝会作为一条 observation 回灌，Planner 下一轮能看到；
+    # 拒绝次数受限，避免和规则 Planner 无限拉锯。
+    rejections: int = 0
+    last_rejection: str | None = None
     status: str = "running"
     refusal_reason: str | None = None
     report: str = ""

@@ -72,11 +72,15 @@ class RulePlanner:
                 reason="检查题干中的危险信号，决定是否需要急诊提示",
                 phase=Phase.GATHER,
             )
+        reason = "质量、测量、检索与安全检查已完成"
+        if state.last_rejection:
+            # 上一版被复核否掉：明确带着原因重写，而不是原样再交一版。
+            reason = f"按复核意见重写：{state.last_rejection}"
         return Decision(
             action="finalize",
             tool="finalize",
-            arguments={"reason": "质量、测量、检索与安全检查已完成"},
-            reason="证据足够，生成报告",
+            arguments={"reason": reason},
+            reason=reason,
             phase=Phase.REPORT,
         )
 

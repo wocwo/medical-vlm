@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import html
 import json
+import sys
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
+from medvlm.agent.events import EventSource, EventStore, EventType
 from medvlm.config import Settings
 from medvlm.doctor_sim import (
     DoctorSimError,
@@ -41,6 +43,43 @@ _SCORE_LABELS = {
     "completeness": "完整性",
     "actionability": "可执行性",
 }
+
+
+def _record_review_decision(
+    settings: Settings,
+    record: dict[str, Any],
+    *,
+    decision: str,
+    reviewer: str,
+    note: str,
+    review_id: str,
+) -> None:
+    """把复核结论写进产生这份草稿的 Agent 会话。
+
+    事件流是审计的唯一事实来源；复核决定如果只落 SQLite，会话重放时就看不出
+    医生后来是同意还是否掉了这版报告。
+    """
+
+    provenance = record.get("provenance") or {}
+    session_id = str(provenance.get("session_id") or "")
+    if not session_id:
+        return
+    root = Path(settings.workflow.review_db_path).parent / "agent_sessions"
+    store = EventStore(root)
+    if not store.session_dir(session_id).is_dir():
+        return
+    store.append(
+        session_id,
+        EventType.USER_DECISION,
+        EventSource.REVIEWER,
+        {
+            "decision": decision,
+            "reviewer": reviewer,
+            "note": note,
+            "review_id": review_id,
+            "source": "pilot",
+        },
+    )
 
 
 def _simulated_review_card(
@@ -390,6 +429,17 @@ def create_pilot_router(
                     reviewer=reviewer,
                     note=note,
                 )
+            try:
+                _record_review_decision(
+                    settings,
+                    record,
+                    decision=action,
+                    reviewer=reviewer,
+                    note=note,
+                    review_id=review_id,
+                )
+            except (OSError, ValueError) as exc:  # 审计写入失败不应吞掉已完成的复核
+                print(f"警告：复核决定未能写入 Agent 会话（{exc}）", file=sys.stderr)
         except (ValueError, ReviewStoreError) as exc:
             return _bad_request(str(exc))
         return RedirectResponse(f"/pilot?status={new_status}", status_code=303)

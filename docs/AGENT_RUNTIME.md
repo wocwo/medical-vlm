@@ -158,6 +158,25 @@ with httpx.stream("GET", url) as response:
             print(line)
 ```
 
+
+## 复核拒绝的回灌
+
+`AgentController.reject()` 不再把会话直接判死，而是把“人工否决”写成两条事件：
+
+```text
+USER_DECISION  {decision: reject, reason, tool}
+OBSERVATION    {tool: reviewer, ok: false, error: user_rejected, summary: "复核拒绝：..."}
+```
+
+第二条的 `cause` 指向被拒的 action，所以 `agent replay` 看到的是一个**有下文的步骤**，而不是
+悬空的 finalize。状态里同时记 `rejections` 与 `last_rejection`：`RulePlanner` 会用
+“按复核意见重写：<原因>”再收尾一次；`rejections > max_rejections`（默认 1，即最多重写一次）
+才进入 `REJECTED` 终态。
+
+`/pilot` 的 approve/reject 也会追加一条 `USER_DECISION`（`reviewer`/`note`/`review_id`），
+这样“草稿由哪次会话产生、后来被哪位复核人否掉”在同一个事件流里可追溯；没有 provenance 的
+旧记录不会凭空生成会话。
+
 ## 委托（delegate）
 
 父会话可以把一个**有界子任务**交给子会话执行，子会话有独立的事件目录、trace 和预算：
@@ -260,4 +279,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 478 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 480 passed / 2 skipped。

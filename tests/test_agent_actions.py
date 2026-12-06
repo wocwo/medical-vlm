@@ -195,8 +195,20 @@ def test_build_trajectory_marks_rejection(
     trajectory = build_trajectory(controller.events())
     assert trajectory.ok, trajectory.problems
     assert trajectory.steps[-1].rejected is True
-    assert trajectory.steps[-1].observation is None
-    assert trajectory.status == "rejected"
+    # 拒绝会回灌成一条 observation，而不是一个没有下文的 action。
+    feedback = trajectory.steps[-1].observation
+    assert feedback is not None
+    assert feedback.error == "user_rejected"
+    assert feedback.summary.startswith("复核拒绝")
+    assert trajectory.status != "rejected"
+
+    while controller.state is ControllerState.RUNNING:
+        controller.step()
+    controller.reject("二次驳回")
+
+    final = build_trajectory(controller.events())
+    assert final.ok, final.problems
+    assert final.status == "rejected"
 
 
 def test_session_ids_lists_only_valid_sessions(tmp_path: Path) -> None:

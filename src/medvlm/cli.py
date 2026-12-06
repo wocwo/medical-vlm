@@ -604,7 +604,10 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
                             controller.confirm()
                         else:
                             controller.reject("operator rejected finalize")
-                            break
+                            print(
+                                "已驳回：Agent 会按意见重写一版再请求确认。",
+                                file=sys.stderr,
+                            )
         finally:
             controller.save()
             result = controller.result()
