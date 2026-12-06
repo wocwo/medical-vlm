@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from medvlm.agent.actions import build_trajectory
 from medvlm.agent.controller import AgentController, ControllerState
 from medvlm.agent.events import EventSource, EventStore, EventType
 from medvlm.agent.planner import RulePlanner, ScriptedPlanner
@@ -155,6 +156,21 @@ def test_rejection_is_fed_back_to_the_planner(
     assert "按复核意见重写" in outcome.decision.reason
     assert "报告把正常说成出血" in outcome.decision.reason
     assert controller.state is ControllerState.AWAITING_CONFIRMATION
+
+
+def test_event_session_does_not_duplicate_trace_file(
+    tmp_path: Path, settings, synthetic_image
+) -> None:
+    """事件流已经是事实来源，会话目录里不该再有一份 trace.jsonl。"""
+
+    controller = _controller(tmp_path, settings, synthetic_image, planner=RulePlanner())
+    result = controller.run()
+
+    session_dir = controller.store.session_dir(controller.session_id)
+    assert (session_dir / "events").is_dir()
+    assert not (session_dir / "trace.jsonl").exists()
+    assert result.trace_path is None
+    assert build_trajectory(controller.events()).ok
 
 
 def test_controller_save_and_restore(tmp_path: Path, settings, synthetic_image):

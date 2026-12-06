@@ -161,6 +161,15 @@ with httpx.stream("GET", url) as response:
 
 
 
+
+## 单一轨迹
+
+事件会话里**不写** `trace.jsonl`：`sessions/{id}/events/*.json` 是唯一事实来源，`trace.jsonl`
+只在 CLI 不带 `--events` 的单跑模式出现。原因很直接——两份日志一旦并行写，就会在
+“tool_result 有、observation 没有”这种边界上互相打架，回放时不知道该信哪一份。
+
+`AgentResult.trace_path` 在事件模式下为 `None`；需要指向性信息时用会话目录 + `agent replay`。
+
 ## 卡住检测
 
 `AgentState.stall` 只是最粗的一条。`_stuck_reasons()` 在每步结束时看最近两步的
@@ -309,4 +318,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 486 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 487 passed / 2 skipped。

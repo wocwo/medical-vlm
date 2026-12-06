@@ -108,8 +108,10 @@ class AgentController:
     ) -> AgentController:
         if self.session is not None:
             raise RuntimeError("controller already started")
-        session_dir = self.store.ensure_session(self.session_id)
-        trace_path = session_dir / "trace.jsonl"
+        self.store.ensure_session(self.session_id)
+        # 事件流是唯一事实来源：再写一份 trace.jsonl 只会造成“两份日志不一致”。
+        # 需要单文件调试时用 CLI 的非 --events 模式（那里才写 trace）。
+        trace_path = None
         self.session = self.runtime.prepare(
             image,
             question,
@@ -188,7 +190,7 @@ class AgentController:
             verification=data.get("verification"),
             refusal_reason=data.get("refusal_reason"),
             request_id=str(data.get("request_id") or ""),
-            trace_path=data.get("trace_path") or str(session_dir / "trace.jsonl"),
+            trace_path=data.get("trace_path"),
         )
         controller = cls(
             runtime,

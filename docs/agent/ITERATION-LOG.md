@@ -2513,3 +2513,42 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 
 - P3-d：事件流已经是事实来源，`trace.jsonl` 双写要收敛；
 - P3-e：把几条黄金轨迹固化成回归（不只测“能跑完”，还测“每一步都对”）。
+
+## 46. 2026-12-06 / 0.25.0 / 单一轨迹：事件流之外不再写 trace.jsonl
+
+### 背景
+
+0.17.0 起事件流是事实来源，但 `AgentController.start()` 仍把 `trace.jsonl` 写进会话目录：
+同一批 `decision`/`tool_result`/`step_end` 在事件和 trace 里各存一份。两份日志在失败路径上
+口径不同（trace 有 `step_end`，事件只有 observation），回放时得先判断信哪一份。
+
+### 尝试
+
+- `controller.start()` 传 `trace_path=None`，`restore()` 读 `state.json` 里的 `trace_path`
+  （老会话仍可能是字符串，兼容）；
+- 保留 CLI 非 `--events` 模式的单文件 trace：那是一次性调试，不存在第二份日志；
+- `AgentResult.trace_path` 在事件模式下为 `None`，指向性交给会话目录 + `agent replay`。
+
+### 结果
+
+- 新增 1 条测试：事件会话目录下有 `events/`、没有 `trace.jsonl`、`trace_path is None`、
+  `build_trajectory(...).ok`；
+- 全量 **487 passed, 2 skipped**；`ruff check src tests scripts` 通过；
+- `agent replay`、SSE、`/pilot` 草稿来源全部只读事件，无需改动。
+
+### 取舍
+
+- **不删 `TraceRecorder`**：CLI 单跑、LLM Planner 的 raw 输出仍用它；只是事件模式下不再落盘；
+- **不迁移老会话**：老会话里的 `trace.jsonl` 留着不动，`restore` 兼容字符串路径；
+- **不把 trace 内容搬进事件**：事件已经有 action/observation 的稳定结构，
+  再塞 raw prompt 只会让事件流变成日志袋。
+
+### 面试一句
+
+> 我把“两套日志”收敛成了一套：事件流是唯一事实，`trace.jsonl` 只留给一次性的单跑调试——
+> 这样回放、实时推送和复核台读到的永远是同一串事实。
+
+### 下一步
+
+- P3-e：黄金轨迹回归（不只“跑完”，还断言每一步的工具序列、失败恢复与委托子会话）；
+- 简历口径统一。
