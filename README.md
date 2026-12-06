@@ -170,6 +170,9 @@ python -m medvlm serve --mock --port 8080
 # 打开 http://localhost:8080/clinic 医院工作台，或 /pilot 复核队列
 ```
 
+> 想按步骤试用：见 [docs/TRY-IT.md](docs/TRY-IT.md)（六条主路径、18 道测试题，以及一键自检
+> `python scripts/smoke_try.py --base http://127.0.0.1:8080`）。
+
 服务启动后：
 
 ```bash
