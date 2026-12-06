@@ -1,0 +1,12 @@
+{"id": "seed-ret-01", "query": "急性脑出血在 CT 上为什么是高密度，随时间怎么变化？", "expected_ids": ["kb-brain-ich", "kb-brain-ich-ct-english"], "note": "中文与英文条目都接受"}
+{"id": "seed-ret-02", "query": "肺结节 Lung-RADS 3 类和 4A 类分别怎么随访？", "expected_ids": ["kb-lung-nodule"], "note": "Lung-RADS 分级"}
+{"id": "seed-ret-03", "query": "CTPA 上肺栓塞的直接征象和右心 strain 表现", "expected_ids": ["kb-lung-pe"], "note": "CTPA 征象"}
+{"id": "seed-ret-04", "query": "肝血管瘤增强 CT 的边缘结节状强化和向心性填充", "expected_ids": ["kb-liver-hemangioma"], "note": "快进慢出"}
+{"id": "seed-ret-05", "query": "肝细胞癌动脉期快进、门脉期快出的 CT 表现", "expected_ids": ["kb-liver-hcc"], "note": "HCC 强化方式"}
+{"id": "seed-ret-06", "query": "急性胰腺炎的 Balthazar 分级和 CTSI 怎么算？", "expected_ids": ["kb-pancreatitis"], "note": "严重度评分"}
+{"id": "seed-ret-07", "query": "肠梗阻 CT 上移行带、闭袢和绞窄征象", "expected_ids": ["kb-bowel-obstruction"], "note": "机械性/绞窄"}
+{"id": "seed-ret-08", "query": "主动脉夹层 CTA 怎么区分真假腔，Stanford A/B 是什么？", "expected_ids": ["kb-aortic-dissection"], "note": "真假腔与分型"}
+{"id": "seed-ret-09", "query": "甲状腺结节 TI-RADS 分级和可疑超声征象", "expected_ids": ["kb-thyroid-tirads"], "note": "TI-RADS"}
+{"id": "seed-ret-10", "query": "乳腺 X 线细线样、分支样微钙化为什么可疑？", "expected_ids": ["kb-breast-mammography"], "note": "可疑钙化"}
+{"id": "seed-ret-11", "query": "膝关节半月板撕裂在 MRI 上是什么信号，桶柄样撕裂有什么征象？", "expected_ids": ["kb-meniscus"], "note": "MRI 半月板"}
+{"id": "seed-ret-12", "query": "脑窗、肺窗、骨窗的窗宽窗位一般怎么设置？", "expected_ids": ["kb-ct-window"], "note": "CT 窗宽窗位"}

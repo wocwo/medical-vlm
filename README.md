@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-390%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-392%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -24,7 +24,7 @@
 - **claim 级证据校验**：拦截“低密度数值写成高密度/出血”、ROI 数值错配、引用不存在的 ROI；校验不过就降级为 safe report。
 - **真实的人工复核闭环**：API VLM 生成草稿 → FastAPI `/pilot` 队列 → 复核人改稿、approve/reject → SQLite 留 reviewer 与时间。
 - **DeepSeek 模拟医生短评**：没有真实 reader study 时，用 DeepSeek 只读报告文本与工具事实，生成结构化短评（决策/四维评分/是否覆盖），写入 sidecar 并在 `/pilot` 展示；**合成评审，不是真实医生**。
-- **可运行的证据，不是概念图**：`390 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **可运行的证据，不是概念图**：`392 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
 - **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
@@ -43,7 +43,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 390 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 392 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -407,7 +407,7 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 390 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 392 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
 **限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
@@ -460,6 +460,23 @@ python scripts/simulate_doctor_review.py `
 “引用不存在的 [1]”“正文没写 ROI 来源”“把不确定写成确定”等问题。详细 prompt、
 字段和边界见 [docs/DOCTOR_SIM.md](docs/DOCTOR_SIM.md)。
 
+## 种子检索回归（0.12.0，不是 benchmark）
+
+0.12.0 加了一个很小的检索回归：12 条从种子知识库构造的 query，检查正确条目
+是否出现在 top-4，输出 Hit@1 / Hit@3 / Hit@4 / MRR。它只用于防止改 chunk/rerank
+时把已知条目弄丢，**不能当作医学检索召回率**。
+
+```powershell
+python scripts/evaluate_retrieval.py
+# cases=12 top_k=4
+# Hit@1=1.000 Hit@3=1.000 Hit@4=1.000 MRR=1.000
+```
+
+这组 100% 只说明“12 条自造 query 在 24 条种子上都能找到”，不说明跨院、跨设备、
+真实医生提问上的泛化。评测集在 `data/eval/seed_retrieval.jsonl`；换成更大、去重、
+按指南版本管理的语料前，不应把数字写进简历主指标。参考项目的 5000+ 文档、
+分块/向量/重排 A/B 与 +18% 片段召回，仍需真实语料和标注才能复现。
+
 ### 批量复核队列（0.10.0）
 
 0.9.0 只证明单例链路。0.10.0 用 20 例分层样本跑 P0，并把 11 条待复核记录登记到
@@ -506,7 +523,7 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 [PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
 
 **验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
-空 reviewer/重复复核/越界影像/状态筛选）；全量 **390 passed / 2 skipped**。
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **392 passed / 2 skipped**。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 
