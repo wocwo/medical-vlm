@@ -4,6 +4,8 @@
 """
 
 from medvlm.agent.budget import Budget, BudgetExceeded
+from medvlm.agent.controller import AgentController, ControllerState
+from medvlm.agent.events import Event, EventSource, EventStore, EventType
 from medvlm.agent.llm_planner import LLMPlanner, PlannerUnavailable, parse_decision
 from medvlm.agent.planner import Planner, RulePlanner, ScriptedPlanner, parse_script
 from medvlm.agent.policy import allowed_actions, guard_decision
@@ -15,9 +17,15 @@ from medvlm.agent.types import AgentResult, Decision, Fact, Phase, StepRecord, T
 
 __all__ = [
     "AgentContext",
+    "AgentController",
     "AgentResult",
     "AgentRuntime",
     "AgentState",
+    "ControllerState",
+    "Event",
+    "EventSource",
+    "EventStore",
+    "EventType",
     "Budget",
     "BudgetExceeded",
     "Decision",

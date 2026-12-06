@@ -1,0 +1,118 @@
+# 可恢复 Agent 会话（0.16.0）
+
+这一层把 M1 的同步 `AgentRuntime.run()` 拆成两件事：
+
+- `AgentRuntime` 只负责“执行一个决策”：Planner 决定下一步，工具返回事实；
+- `AgentController` 负责会话生命周期：开始、逐步执行、人工确认、暂停/恢复、结束。
+
+它不是 OpenHands 的移植。OpenHands 用事件流驱动 shell/browser 工具；这里的工具仍是只读的医学影像/检索工具，但动作、观察和状态变化会被写成可重放的事件，而不是只留一份旁路 trace。
+
+## 目录结构
+
+一次会话写入 `EventStore` 根目录下的独立子目录：
+
+```text
+data/workflow/agent_sessions/
+└── sess-<12 hex>/
+    ├── image.png          # 原始输入影像；本地处理，不落第三方
+    ├── events/
+    │   ├── 1.json         # session_started
+    │   ├── 2.json         # action
+    │   ├── 3.json         # observation（cause=2）
+    │   ├── ...            # state_changed / user_decision / finished
+    │   └── N.json
+    ├── state.json         # 控制器快照：facts/steps/pending_decision/...
+    └── trace.jsonl        # 兼容旧 trace；事件流是主记录
+```
+
+每个事件是以下结构：
+
+```json
+{
+  "id": 3,
+  "session_id": "sess-...",
+  "type": "observation",
+  "source": "runtime",
+  "timestamp": "2026-...",
+  "cause": 2,
+  "payload": {
+    "tool": "imaging.measure",
+    "ok": true,
+    "summary": "...",
+    "facts": ["measure"],
+    "data_keys": ["rois"]
+  }
+}
+```
+
+`payload` 只放摘要、事实 key 和可审计字段；大图、完整报告在会话目录里，避免事件文件膨胀。患者数据不应提交到公开仓库；`data/workflow/` 在 `.gitignore` 中。
+
+## 生命周期
+
+```text
+prepare ──> step ──> ... ──> finalize
+              │                  │
+              │                  ├─ confirmation_mode: awaiting_confirmation
+              │                  │       ├─ confirm() -> finish
+              │                  │       └─ reject()  -> rejected
+              └─ budget/error ───> error
+```
+
+- `ControllerState`：`running` / `awaiting_confirmation` / `paused` / `finished` / `error` / `rejected`。
+- `confirmation_mode=True` 时，`finalize` 决策不会直接执行；controller 把它写进 `pending_decision`，等人工确认。
+- `EventStore` 用临时文件 + `os.replace` 原子写事件；session id 只允许字母、数字、`_.-`，拒绝路径分隔符。
+- `AgentController.restore(runtime, store, session_id)` 从 `state.json` 恢复 facts/steps/待确认决策；输入影像从 `image.png` 恢复。
+
+## CLI
+
+```bash
+# 非交互演示：自动确认 finalize
+python -m medvlm agent run \
+  --mock --profile local \
+  --image data/eval/hallucination/images/syn-abn-001.png \
+  --prompt "这张头颅 CT 有没有出血征象？" \
+  --planner rule \
+  --events data/workflow/agent_sessions \
+  --confirmation-mode --auto-confirm
+
+# 交互：到 finalize 前停下来，输入 y 确认
+python -m medvlm agent run \
+  --mock --profile local \
+  --image data/eval/hallucination/images/syn-abn-001.png \
+  --prompt "这张头颅 CT 有没有出血征象？" \
+  --planner rule \
+  --events data/workflow/agent_sessions \
+  --confirmation-mode
+```
+
+不传 `--events` 时保持原来的同步行为，输出 `result.json` / `report.md` / trace，不创建会话目录。
+
+## API
+
+```python
+from medvlm.agent import AgentController, ControllerState, EventStore
+
+store = EventStore("data/workflow/agent_sessions")
+controller = AgentController(
+    runtime,
+    store,
+    confirmation_mode=True,
+)
+controller.start(image, question, modality="CT")
+while controller.state is ControllerState.RUNNING:
+    outcome = controller.step()
+    if outcome and outcome.requires_confirmation:
+        controller.confirm()   # 或 controller.reject("reason")
+result = controller.result()
+controller.close()
+```
+
+`controller.events()` 返回已持久化事件；`controller.save()` 写快照；`controller.pause()/resume()` 改变 lifecycle，不丢事实。
+
+## 边界
+
+- 这是 P0 运行时层，不是多 Agent 编排器；`clinic/router.py` 的规则路由仍然独立。
+- 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
+- `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
+- 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`；全量 445 passed / 2 skipped。

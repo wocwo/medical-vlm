@@ -140,6 +140,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent_run.add_argument("--trace-out", help="trace JSONL 输出路径")
     agent_run.add_argument(
+        "--events",
+        help="启用可恢复 Agent 会话：事件目录（如 data/workflow/agent_sessions）",
+    )
+    agent_run.add_argument(
+        "--confirmation-mode",
+        action="store_true",
+        help="finalize 前暂停，等待人工确认/拒绝",
+    )
+    agent_run.add_argument(
+        "--auto-confirm",
+        action="store_true",
+        help="配合 --confirmation-mode 自动确认，用于非交互演示",
+    )
+    agent_run.add_argument("--session-id", help="指定会话 ID；默认自动生成")
+    agent_run.add_argument(
         "--out", help="运行产物目录：写入 result.json / report.md / trace.jsonl"
     )
     agent_run.add_argument(
@@ -499,13 +514,57 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
         trace_path = out_dir / "trace.jsonl"
     else:
         trace_path = Path(settings.agent.trace_dir) / f"agent-{request_id}.jsonl"
-    result = runtime.run(
-        image,
-        args.prompt,
-        modality=args.modality,
-        request_id=request_id,
-        trace_path=trace_path,
-    )
+    if getattr(args, "events", None):
+        from medvlm.agent import AgentController, ControllerState, EventStore
+
+        event_store = EventStore(Path(args.events))
+        controller = AgentController(
+            runtime,
+            event_store,
+            session_id=getattr(args, "session_id", None),
+            confirmation_mode=bool(getattr(args, "confirmation_mode", False)),
+        )
+        controller.start(
+            image,
+            args.prompt or "",
+            modality=args.modality,
+            request_id=request_id,
+        )
+        try:
+            while controller.state is ControllerState.RUNNING:
+                outcome = controller.step()
+                if outcome is not None and outcome.requires_confirmation:
+                    decision = outcome.decision
+                    print(
+                        f"待确认：{decision.tool or decision.action} "
+                        f"{decision.arguments if decision else {}}",
+                        file=sys.stderr,
+                    )
+                    if getattr(args, "auto_confirm", False):
+                        controller.confirm()
+                    else:
+                        answer = input("确认生成最终报告？[y/N] ").strip().lower()
+                        if answer in {"y", "yes"}:
+                            controller.confirm()
+                        else:
+                            controller.reject("operator rejected finalize")
+                            break
+        finally:
+            controller.save()
+            result = controller.result()
+            controller.close()
+        print(
+            f"会话：{controller.session_id}；事件：{event_store.session_dir(controller.session_id)}",
+            file=sys.stderr,
+        )
+    else:
+        result = runtime.run(
+            image,
+            args.prompt,
+            modality=args.modality,
+            request_id=request_id,
+            trace_path=trace_path,
+        )
 
     review_record = None
     if out_dir is not None:

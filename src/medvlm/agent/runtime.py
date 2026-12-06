@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image
@@ -21,12 +22,38 @@ from medvlm.agent.registry import ToolRegistry
 from medvlm.agent.state import AgentContext, AgentState
 from medvlm.agent.tools import build_default_registry
 from medvlm.agent.trace import TraceRecorder
-from medvlm.agent.types import AgentResult, Decision, Phase, ToolResult
+from medvlm.agent.types import AgentResult, Decision, Fact, Phase, StepRecord, ToolResult
 from medvlm.config import Settings
 from medvlm.models.base import VisionLanguageModel
 from medvlm.ports.models import VisionModel
 from medvlm.rag.engine import RagEngine
 from medvlm.safety import append_disclaimer
+
+
+@dataclass
+class RuntimeSession:
+    """Mutable state for one agent run.
+
+    The runtime no longer owns the loop; a controller can drive one step at a
+    time while the same session is inspected, paused or restored.
+    """
+
+    ctx: AgentContext
+    state: AgentState
+    trace: TraceRecorder
+    request_id: str
+    started: float
+
+
+@dataclass
+class StepOutcome:
+    """What one controller step produced."""
+
+    decision: Decision | None = None
+    result: ToolResult | None = None
+    new_facts: list[str] = field(default_factory=list)
+    terminal: bool = False
+    requires_confirmation: bool = False
 
 
 class AgentRuntime:
@@ -54,7 +81,7 @@ class AgentRuntime:
             max_wall_time_s=settings.agent.max_wall_time_s,
         )
 
-    def run(
+    def prepare(
         self,
         image: Image.Image,
         question: str | None = None,
@@ -62,7 +89,8 @@ class AgentRuntime:
         modality: str | None = None,
         request_id: str | None = None,
         trace_path: str | Path | None = None,
-    ) -> AgentResult:
+    ) -> RuntimeSession:
+        """Build the immutable context + mutable state for one run."""
         started = time.perf_counter()
         request_id = request_id or uuid.uuid4().hex[:12]
         ctx = AgentContext(
@@ -90,13 +118,40 @@ class AgentRuntime:
             planner=type(self.planner).__name__,
             tools=self.registry.names(),
         )
+        return RuntimeSession(
+            ctx=ctx,
+            state=state,
+            trace=trace,
+            request_id=request_id,
+            started=started,
+        )
+
+    def run(
+        self,
+        image: Image.Image,
+        question: str | None = None,
+        *,
+        modality: str | None = None,
+        request_id: str | None = None,
+        trace_path: str | Path | None = None,
+    ) -> AgentResult:
+        session = self.prepare(
+            image,
+            question,
+            modality=modality,
+            request_id=request_id,
+            trace_path=trace_path,
+        )
         try:
-            self._loop(state, trace)
+            while True:
+                outcome = self.step(session)
+                if outcome.terminal or outcome.requires_confirmation:
+                    break
         except BudgetExceeded as exc:
-            trace.event("budget_exceeded", code=exc.code, message=str(exc))
+            session.trace.event("budget_exceeded", code=exc.code, message=str(exc))
             self._finalize(
-                state,
-                trace,
+                session.state,
+                session.trace,
                 Decision(
                     action="finalize",
                     tool="finalize",
@@ -106,85 +161,198 @@ class AgentRuntime:
                 status_override="budget_exceeded",
             )
         except Exception as exc:  # noqa: BLE001 - 运行时必须给出可解释的失败结果
-            trace.event("error", error=type(exc).__name__, message=str(exc))
-            self._fallback(state, f"运行时异常：{type(exc).__name__}: {exc}", "failed")
+            session.trace.event("error", error=type(exc).__name__, message=str(exc))
+            self._fallback(
+                session.state,
+                f"运行时异常：{type(exc).__name__}: {exc}",
+                "failed",
+            )
         finally:
-            latency_ms = (time.perf_counter() - started) * 1000
-            trace.event("end", status=state.status, steps=state.step, latency_ms=round(latency_ms, 1))
-            trace.close()
+            latency_ms = (time.perf_counter() - session.started) * 1000
+            session.trace.event(
+                "end",
+                status=session.state.status,
+                steps=session.state.step,
+                latency_ms=round(latency_ms, 1),
+            )
+            session.trace.close()
 
-        if not state.report:
-            self._fallback(state, state.refusal_reason or "未生成报告", state.status or "failed")
+        if not session.state.report:
+            self._fallback(
+                session.state,
+                session.state.refusal_reason or "未生成报告",
+                session.state.status or "failed",
+            )
+        return self.result(session)
 
+    def result(self, session: RuntimeSession) -> AgentResult:
+        state = session.state
+        latency_ms = (time.perf_counter() - session.started) * 1000
         return AgentResult(
-            request_id=request_id,
+            request_id=session.request_id,
             status=state.status,
             report=state.report,
             facts=list(state.facts.values()),
             steps=state.steps,
             model=getattr(self.model, "name", "unknown"),
             latency_ms=latency_ms,
-            trace_path=str(trace.path) if trace.path else None,
+            trace_path=str(session.trace.path) if session.trace.path else None,
             safe_mode=state.safe_mode,
             refusal_reason=state.refusal_reason,
             verification=state.verification,
             planner_fallback=getattr(self.planner, "fallback_count", 0),
         )
 
-    # ------------------------------------------------------------------ 主循环
-    def _loop(self, state: AgentState, trace: TraceRecorder) -> None:
-        while True:
-            self.budget.check(
-                steps=state.step,
-                tool_calls=state.tool_calls,
-                per_tool=state.tool_counts,
-                elapsed_s=state.elapsed_s,
+    # ------------------------------------------------------------------ 单步执行
+    def step(
+        self,
+        session: RuntimeSession,
+        *,
+        defer_finalize: bool = False,
+    ) -> StepOutcome:
+        """Run exactly one planner decision.
+
+        ``defer_finalize`` lets a controller pause before report synthesis and
+        ask a human to confirm.  The controller can then call
+        :meth:`execute_decision` with the returned decision.
+        """
+        state = session.state
+        trace = session.trace
+        if state.status != "running":
+            return StepOutcome(terminal=True)
+
+        self.budget.check(
+            steps=state.step,
+            tool_calls=state.tool_calls,
+            per_tool=state.tool_counts,
+            elapsed_s=state.elapsed_s,
+        )
+        decision = self.planner.decide(state)
+        trace.event("decision", step=state.step, decision=decision.to_dict())
+
+        if (decision.action == "finalize" or decision.tool == "finalize") and defer_finalize:
+            return StepOutcome(decision=decision, requires_confirmation=True)
+
+        outcome = self.execute_decision(session, decision)
+        if outcome.terminal:
+            return outcome
+
+        state.stall = 0 if outcome.new_facts else state.stall + 1
+        if state.stall >= 2:
+            trace.event("stalled", step=state.step, stall=state.stall)
+            forced = Decision(
+                action="finalize",
+                tool="finalize",
+                reason="连续两步没有新事实，强制收尾",
+                phase=Phase.REPORT,
             )
-            decision = self.planner.decide(state)
-            trace.event("decision", step=state.step, decision=decision.to_dict())
+            result = self._finalize(
+                state,
+                trace,
+                forced,
+                status_override="stalled",
+            )
+            return StepOutcome(decision=forced, result=result, terminal=True)
+        return outcome
 
-            if decision.action == "refuse":
-                state.step += 1
-                state.finish("refused", reason=decision.reason)
-                trace.event("refused", step=state.step, reason=decision.reason)
-                return
+    def execute_decision(
+        self,
+        session: RuntimeSession,
+        decision: Decision,
+    ) -> StepOutcome:
+        """Execute an already-decided step (also used after human confirmation)."""
+        state = session.state
+        trace = session.trace
 
-            if decision.action == "finalize" or decision.tool == "finalize":
-                self._finalize(state, trace, decision)
-                return
-
-            result = self._execute_tool(state, decision, trace)
-            new_facts = state.add_facts(result.facts, step=state.step)
-            state.record_step(decision, result, new_facts, result.latency_ms)
+        if decision.action == "refuse":
             state.step += 1
-            trace.event(
-                "step_end",
-                step=state.step - 1,
-                tool=result.tool,
-                ok=result.ok,
-                new_facts=new_facts,
-            )
+            state.finish("refused", reason=decision.reason)
+            trace.event("refused", step=state.step, reason=decision.reason)
+            return StepOutcome(decision=decision, terminal=True)
 
-            if result.terminal:
-                state.finish("refused", reason=result.summary)
-                trace.event("terminal_tool", tool=result.tool, summary=result.summary)
-                return
+        if decision.action == "finalize" or decision.tool == "finalize":
+            result = self._finalize(state, trace, decision)
+            return StepOutcome(decision=decision, result=result, terminal=True)
 
-            state.stall = 0 if new_facts else state.stall + 1
-            if state.stall >= 2:
-                trace.event("stalled", step=state.step, stall=state.stall)
-                self._finalize(
-                    state,
-                    trace,
-                    Decision(
-                        action="finalize",
-                        tool="finalize",
-                        reason="连续两步没有新事实，强制收尾",
-                        phase=Phase.REPORT,
-                    ),
-                    status_override="stalled",
-                )
-                return
+        result = self._execute_tool(state, decision, trace)
+        new_facts = state.add_facts(result.facts, step=state.step)
+        state.record_step(decision, result, new_facts, result.latency_ms)
+        state.step += 1
+        trace.event(
+            "step_end",
+            step=state.step - 1,
+            tool=result.tool,
+            ok=result.ok,
+            new_facts=new_facts,
+        )
+
+        if result.terminal:
+            state.finish("refused", reason=result.summary)
+            trace.event("terminal_tool", tool=result.tool, summary=result.summary)
+            return StepOutcome(decision=decision, result=result, new_facts=new_facts, terminal=True)
+        return StepOutcome(decision=decision, result=result, new_facts=new_facts)
+
+    def restore_session(
+        self,
+        *,
+        image: Image.Image,
+        question: str,
+        modality: str | None,
+        facts: list[Fact],
+        steps: list[StepRecord],
+        step: int,
+        tool_counts: dict[str, int],
+        stall: int,
+        status: str,
+        report: str,
+        safe_mode: bool,
+        verification: dict | None,
+        refusal_reason: str | None,
+        request_id: str,
+        trace_path: str | Path | None,
+    ) -> RuntimeSession:
+        """Rebuild a RuntimeSession from a persisted controller state."""
+        ctx = AgentContext(
+            image=image,
+            question=question,
+            settings=self.settings,
+            model=self.model,
+            rag=self.rag,
+            modality=modality,
+            reporter=self.reporter,
+        )
+        state = AgentState(ctx)
+        state.facts = {fact.key: fact for fact in facts}
+        ctx.facts = state.facts
+        state.steps = list(steps)
+        state.step = step
+        state.tool_counts = dict(tool_counts)
+        state.stall = stall
+        state.status = status
+        state.report = report
+        state.safe_mode = safe_mode
+        state.verification = verification
+        state.refusal_reason = refusal_reason
+        trace = TraceRecorder(trace_path, request_id, append=True)
+        trace.event(
+            "resumed",
+            step=step,
+            status=status,
+            facts=len(facts),
+            message="controller restored from persisted state",
+        )
+        return RuntimeSession(
+            ctx=ctx,
+            state=state,
+            trace=trace,
+            request_id=request_id,
+            started=time.perf_counter(),
+        )
+
+    def fail(self, session: RuntimeSession, reason: str, status: str = "failed") -> None:
+        """Public failure hook used by a controller."""
+        session.trace.event("runtime_failure", status=status, reason=reason)
+        self._fallback(session.state, reason, status)
 
     # ------------------------------------------------------------------ 工具
     def _execute_tool(
@@ -233,10 +401,10 @@ class AgentRuntime:
         decision: Decision,
         *,
         status_override: str | None = None,
-    ) -> None:
+    ) -> ToolResult | None:
         if state.tool_calls >= self.budget.max_tool_calls:
             self._fallback(state, "工具调用预算已耗尽，无法生成完整报告", status_override or "budget_exceeded")
-            return
+            return None
         state.tool_counts["finalize"] = state.tool_counts.get("finalize", 0) + 1
         result = self.registry.execute("finalize", decision.arguments, state.ctx)
         state.record_step(decision, result, [], result.latency_ms)
@@ -250,7 +418,7 @@ class AgentRuntime:
         )
         if not result.ok:
             self._fallback(state, result.error or result.summary, status_override or "failed")
-            return
+            return result
         state.report = str(result.data.get("report") or "")
         state.verification = result.data.get("verification")
         state.safe_mode = bool(result.data.get("safe_mode"))
@@ -259,6 +427,7 @@ class AgentRuntime:
         else:
             state.finish("refused" if state.safe_mode else "completed")
         trace.event("completed", safe_mode=state.safe_mode, report_chars=len(state.report))
+        return result
 
     def _fallback(self, state: AgentState, reason: str, status: str) -> None:
         body = (

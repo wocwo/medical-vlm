@@ -144,6 +144,45 @@ def test_agent_run_writes_outputs(tmp_path: Path, capsys):
     assert start["profile"] == "local"
 
 
+def test_agent_event_session_writes_replayable_events(tmp_path: Path, capsys):
+    sessions = tmp_path / "sessions"
+    code = main(
+        [
+            "agent",
+            "run",
+            "--mock",
+            "--no-rag",
+            "--image",
+            str(SAMPLE_IMAGE),
+            "--prompt",
+            "这张 CT 有没有出血？",
+            "--planner",
+            "rule",
+            "--events",
+            str(sessions),
+            "--confirmation-mode",
+            "--auto-confirm",
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "completed"
+    session_dirs = [path for path in sessions.iterdir() if path.is_dir()]
+    assert len(session_dirs) == 1
+    event_files = sorted((session_dirs[0] / "events").glob("*.json"))
+    assert event_files
+    event_types = [
+        json.loads(path.read_text(encoding="utf-8"))["type"] for path in event_files
+    ]
+    assert "session_started" in event_types
+    assert "action" in event_types
+    assert "observation" in event_types
+    assert "user_decision" in event_types
+    assert "finished" in event_types
+    assert (session_dirs[0] / "state.json").exists()
+
+
 def test_agent_hybrid_profile_requires_api_config(capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(
