@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-379%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-390%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -23,7 +23,8 @@
 - **有界工具循环替代固定流水线**：Planner 每步选一个只读工具（质量门、ROI 测量、RAG、危险信号），Fact 回灌后再决策；12 步 / 16 次工具 / 单工具 3 次 / 180s 预算，产出 `trace.jsonl` 与 `result.json`。
 - **claim 级证据校验**：拦截“低密度数值写成高密度/出血”、ROI 数值错配、引用不存在的 ROI；校验不过就降级为 safe report。
 - **真实的人工复核闭环**：API VLM 生成草稿 → FastAPI `/pilot` 队列 → 复核人改稿、approve/reject → SQLite 留 reviewer 与时间。
-- **可运行的证据，不是概念图**：`379 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **DeepSeek 模拟医生短评**：没有真实 reader study 时，用 DeepSeek 只读报告文本与工具事实，生成结构化短评（决策/四维评分/是否覆盖），写入 sidecar 并在 `/pilot` 展示；**合成评审，不是真实医生**。
+- **可运行的证据，不是概念图**：`390 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
 - **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
@@ -34,6 +35,7 @@
 | 有界 RulePlanner + 可替换 Planner 接口 | 已训练好的自主 LLM Planner（2B 直接决策仅 64.0%） |
 | 真实 UI 截图 + 可复现测试 + JSONL trace | 开箱即用的 SOTA 模型 |
 | 展示了证据绑定、危险信号与人工确认该怎么做 | 通过 NMPA/FDA 认证的软件 |
+| DeepSeek 模拟短评用于机制评估与回归 | 真实放射科医生 reader study 或临床验证 |
 
 ## 30 秒跑起来（无需 GPU / 无需模型权重）
 
@@ -41,7 +43,7 @@
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 379 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 390 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 25 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -405,11 +407,58 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 370 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 390 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
 **限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
 详见 [M5-REVIEW-WORKFLOW.md](docs/agent/M5-REVIEW-WORKFLOW.md)。
+
+## DeepSeek 模拟医生短评（0.12.0，研究评估）
+
+真实放射科 reader study 需要伦理审批、知情同意和多中心协作，本仓库没有。
+为了在拿到真实医生意见前先发现报告的系统性问题，0.12.0 增加一个**明确标注为合成**的
+评审通道：DeepSeek 只读 `review.json` 里的问题、AI 草稿、工具事实和校验结果，
+输出一段“医生复核短评”和四维评分，写回病例目录的 `simulated_review.json`，
+并在 `/pilot` 详情页展示。
+
+> 这不是真实医生，也不是临床验证，更不是医生准确率。它只用于工程回归和
+> “AI 报告最容易被挑出什么问题”的机制评估。模型看不到原始影像，只能评论文本与证据链。
+
+![DeepSeek 模拟医生短评](docs/assets/pilot-sim-review.png)
+
+```powershell
+# key 只放在环境变量/本地 env 文件；不要提交
+$env:DEEPSEEK_API_KEY = "sk-..."
+
+# 批量：已有 review.json 的 11 条待复核病例
+python scripts/simulate_doctor_review.py `
+  --env-file .env `
+  --out reports/doctor_sim
+
+# 也可在 /pilot/<review_id> 点“生成模拟医生短评（DeepSeek）”
+```
+
+产物：
+
+- 每个病例目录 `simulated_review.json`：`decision`（approve/revise/reject）、
+  `scores`（accuracy/evidence/completeness/actionability 1–5）、`short_comment`、
+  `main_issue`、`would_override`、`confidence`；
+- `reports/doctor_sim/reviews.jsonl` 与 `summary.json`：决策分布、均值、需关注病例；
+- 强制 `synthetic: true`；写 sidecar，不改 `review.json`，不产生 `report.md`。
+
+现有 11 条队列的实测（DeepSeek `deepseek-chat`，2026-12-06）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 决策 | approve 1 / revise 10 / reject 0 |
+| 四维均值 | 准确性 3.36 / 证据 3.36 / 完整性 2.73 / 可执行性 2.82 |
+| 平均置信度 | 0.853 |
+| 建议覆盖 AI 草稿 | 4/11 |
+| 需关注 | 10/11（全部 revise） |
+
+这组数字说明**模拟评审很严格，不能当成医生通过率**；它的价值是稳定地挑出
+“引用不存在的 [1]”“正文没写 ROI 来源”“把不确定写成确定”等问题。详细 prompt、
+字段和边界见 [docs/DOCTOR_SIM.md](docs/DOCTOR_SIM.md)。
 
 ### 批量复核队列（0.10.0）
 
@@ -457,7 +506,7 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 [PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
 
 **验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
-空 reviewer/重复复核/越界影像/状态筛选）；全量 **379 passed / 2 skipped**。
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **390 passed / 2 skipped**。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 
@@ -527,6 +576,10 @@ python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_en_smoke \
 | POST | `/diagnose/json` | base64 影像，前端/脚本推荐 |
 | POST | `/diagnose/dicom` | DICOM 上传，可指定窗宽预设 |
 | POST | `/rag/query` | 只检索知识库 |
+| GET | `/pilot` | 复核队列；`?status=awaiting_review/approved/rejected` |
+| GET | `/pilot/{review_id}` | 单例复核台；展示 AI 草稿/事实/校验/模拟短评 |
+| POST | `/pilot/{review_id}/review` | 人工 approve/reject |
+| POST | `/pilot/{review_id}/simulate-review` | 生成 DeepSeek 模拟短评（研究评估，需 `DEEPSEEK_API_KEY`） |
 | GET | `/docs` | OpenAPI 文档 |
 
 生产化开关：`server.api_key`（校验 `X-API-Key`）、`server.cors_origins`（默认不开放跨域）、

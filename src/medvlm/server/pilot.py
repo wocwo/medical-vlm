@@ -17,6 +17,13 @@ from fastapi import APIRouter, Form, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from medvlm.config import Settings
+from medvlm.doctor_sim import (
+    DoctorSimError,
+    build_client,
+    generate_review,
+    load_simulated_review,
+    write_simulated_review,
+)
 from medvlm.review import approve_review, load_review, reject_review
 from medvlm.review_store import ReviewStore, ReviewStoreError
 
@@ -26,6 +33,77 @@ _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 def _e(value: Any) -> str:
     return html.escape("" if value is None else str(value))
+
+
+_SCORE_LABELS = {
+    "accuracy": "准确性",
+    "evidence": "证据",
+    "completeness": "完整性",
+    "actionability": "可执行性",
+}
+
+
+def _simulated_review_card(
+    review_id: str,
+    simulated: dict[str, Any] | None,
+    *,
+    error: str = "",
+) -> str:
+    """渲染 DeepSeek 模拟短评；没有 sidecar 时给一个显式生成按钮。"""
+
+    head = '<div class="card sim"><h2>DeepSeek 模拟医生短评</h2>'
+    synthetic = (
+        '<p><span class="badge">合成评审 · 非真实医生</span> '
+        '<span class="badge">不构成临床验证</span></p>'
+    )
+    if error:
+        return (
+            head
+            + synthetic
+            + f'<p class="warn">模拟短评读取失败：{_e(error)}</p>'
+            + "</div>"
+        )
+    if not simulated:
+        return (
+            head
+            + synthetic
+            + '<p class="meta">生成时只发送报告文本、工具事实与校验结果，不上传原始影像；'
+            "短评用于研究评估，不进入病历，也不代替医生签字。</p>"
+            + f'<form method="post" action="/pilot/{_e(review_id)}/simulate-review">'
+            + '<button type="submit">生成模拟医生短评（DeepSeek）</button></form>'
+            + "</div>"
+        )
+
+    decision = str(simulated.get("decision") or "-")
+    decision_label = {"approve": "可进入签字", "revise": "需退改", "reject": "不可用"}.get(
+        decision, decision
+    )
+    scores = simulated.get("scores") or {}
+    score_html = "".join(
+        f'<span class="score">{_e(_SCORE_LABELS.get(key, key))} '
+        f'<b>{_e(scores.get(key, "-"))}</b>/5</span>'
+        for key in _SCORE_LABELS
+    )
+    override = "是" if simulated.get("would_override") is True else "否"
+    comment = _e(simulated.get("short_comment") or "-")
+    issue = _e(simulated.get("main_issue") or "-")
+    confidence = simulated.get("confidence")
+    confidence_text = f"{float(confidence):.2f}" if isinstance(confidence, (int, float)) else "-"
+    return (
+        head
+        + synthetic
+        + f'<p><span class="badge">{_e(decision_label)}</span> '
+        f'<span class="badge">置信度 {_e(confidence_text)}</span> '
+        f'<span class="badge">建议覆盖 AI 草稿：{_e(override)}</span></p>'
+        + f'<p class="comment">“{comment}”</p>'
+        + f"<p><b>主要问题</b> {issue}</p>"
+        + f'<div class="scores">{score_html}</div>'
+        + f'<p class="meta">模型 {_e(simulated.get("model") or "-")} · '
+        f'角色 {_e(simulated.get("reviewer_role") or "模拟放射科主治医师")} · '
+        f'生成于 {_e(simulated.get("generated_at") or "-")} · '
+        f'rubric {_e(simulated.get("rubric_version") or "-")}</p>'
+        + "</div>"
+    )
 
 
 def _page(title: str, body: str) -> str:
@@ -50,6 +128,10 @@ padding:.6rem;border:1px solid #d8dee4;border-radius:6px}} input{{font:inherit;p
 border-radius:6px}} button{{font:inherit;padding:.5rem .9rem;border:1px solid #0b57d0;border-radius:6px;
 background:#0b57d0;color:#fff;cursor:pointer}} button.secondary{{background:#fff;color:#b42318;border-color:#b42318}}
 pre{{white-space:pre-wrap;background:#f6f8fa;padding:.7rem;border-radius:6px;max-height:320px;overflow:auto}}
+.sim{{border-color:#9ec5fe;background:#f4f8ff}} .sim .comment{{font-size:1.02rem;margin:.55rem 0}}
+.sim .meta{{color:#57606a;font-size:.9rem}} .sim .scores{{display:flex;gap:.5rem;flex-wrap:wrap}}
+.sim .score{{background:#fff;border:1px solid #cfe2ff;border-radius:8px;padding:.35rem .6rem;font-size:.88rem}}
+.sim .score b{{font-size:1.05rem;color:#0b57d0}}
 @media(max-width:800px){{.grid{{grid-template-columns:1fr}}}}
 </style></head><body>
 <header><div><h1>{_e(title)}</h1><div class="badge">研究原型 · 非医疗器械 · 必须人工复核</div></div>
@@ -149,6 +231,12 @@ def create_pilot_router(
         report = str(record.get("report") or "")
         facts = json.dumps(record.get("facts") or [], ensure_ascii=False, indent=2)
         verification = json.dumps(record.get("verification") or {}, ensure_ascii=False, indent=2)
+        simulated = None
+        sim_error = ""
+        try:
+            simulated = load_simulated_review(Path(row["out_dir"]))
+        except DoctorSimError as exc:
+            sim_error = str(exc)
         image = f"/pilot/{_e(review_id)}/image"
         body = [
             '<div class="card">',
@@ -185,6 +273,7 @@ def create_pilot_router(
         body.extend(
             [
                 "</div></div>",
+                _simulated_review_card(review_id, simulated, error=sim_error),
                 '<div class="card"><h2>工具事实 / 校验</h2>',
                 f"<pre>{_e(facts)}</pre>",
                 f"<pre>{_e(verification)}</pre>",
@@ -198,6 +287,29 @@ def create_pilot_router(
         row = _row(review_id)
         record = _record(row)
         return FileResponse(_image_path(record))
+
+    @router.post("/{review_id}/simulate-review")
+    def simulate_review(review_id: str) -> Any:
+        row = _row(review_id)
+        record = _record(row)
+        try:
+            client = build_client()
+            simulated = generate_review(
+                record,
+                client=client,
+                review_id=review_id,
+                case_meta={
+                    "case_id": row.get("case_id"),
+                    "group": row.get("group_name"),
+                    "expected_action": row.get("expected_action"),
+                },
+            )
+            write_simulated_review(Path(row["out_dir"]), simulated)
+        except DoctorSimError as exc:
+            return _bad_request(str(exc))
+        except Exception as exc:  # 网络/API 错误统一显示，不把 traceback 暴露给页面
+            return _bad_request(f"DeepSeek 调用失败：{exc}")
+        return RedirectResponse(f"/pilot/{review_id}", status_code=303)
 
     @router.post("/{review_id}/review")
     def review(
