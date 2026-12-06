@@ -1,0 +1,124 @@
+"""医院工作台 demo 的单元测试与 API 测试。"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from medvlm.clinic import ClinicEngine, detect_red_flags, extract_duration, normalize_symptoms
+from medvlm.config import Settings
+from medvlm.server.clinic import create_clinic_router
+
+
+class FakeRag:
+    def __init__(self, *, empty: bool = False, score: float = 0.91) -> None:
+        self.empty = empty
+        self.score = score
+        self.queries: list[str] = []
+
+    def retrieve(self, query: str, *, top_k: int = 3):
+        self.queries.append(query)
+        if self.empty:
+            return []
+        return [
+            SimpleNamespace(
+                document=SimpleNamespace(
+                    id="seed-1",
+                    title="急性胸痛的初始评估",
+                    source="演示教材",
+                    text="胸痛患者应先评估生命体征、呼吸困难、出汗和晕厥等危险信号。",
+                ),
+                score=self.score,
+            )
+        ]
+
+
+def _client(rag=None) -> TestClient:
+    app = FastAPI()
+    app.include_router(create_clinic_router(Settings(), engine=ClinicEngine(rag or FakeRag())))
+    return TestClient(app)
+
+
+def test_symptom_and_duration_normalization() -> None:
+    text = "胸痛 2 小时，伴出汗、恶心"
+    assert normalize_symptoms(text) == ["胸痛", "恶心"]
+    assert extract_duration(text) == "2 小时"
+
+
+def test_chest_pain_alone_is_not_red_flag() -> None:
+    assert detect_red_flags("胸痛 2 小时", ["胸痛"]) == []
+
+
+def test_red_flag_requires_associated_symptom() -> None:
+    flags = detect_red_flags("胸痛 2 小时，伴呼吸困难、大汗", ["胸痛", "呼吸困难"])
+    assert flags
+
+
+def test_preconsult_structured_fields_and_citations() -> None:
+    rag = FakeRag()
+    result = ClinicEngine(rag).preconsult([{"role": "user", "content": "胸痛 2 小时，伴出汗"}])
+    assert result.structured["symptoms"] == ["胸痛"]
+    assert result.structured["duration"] == "2 小时"
+    assert result.citations
+    assert result.citations[0]["label"] == "K1"
+    assert "知识库" not in result.reply  # 预问诊回复先问下一句/提示红旗
+    assert rag.queries
+
+
+def test_assistant_refuses_without_evidence() -> None:
+    result = ClinicEngine(FakeRag(empty=True)).assistant("一个知识库没有的问题")
+    assert result["citations"] == []
+    assert "没有检索到" in result["answer"]
+
+
+def test_low_score_is_not_cited() -> None:
+    result = ClinicEngine(FakeRag(score=0.2)).assistant("一个弱相关问题")
+    assert result["citations"] == []
+
+
+def test_assistant_cites_evidence() -> None:
+    result = ClinicEngine(FakeRag()).assistant("胸痛怎么评估")
+    assert result["citations"][0]["label"] == "K1"
+    assert "[K1]" in result["answer"]
+
+
+def test_clinic_page_renders() -> None:
+    response = _client().get("/clinic")
+    assert response.status_code == 200
+    assert "医院工作台" in response.text
+    assert "预问诊" in response.text
+    assert "临床知识助手" in response.text
+    assert "非医疗器械" in response.text
+
+
+def test_preconsult_api() -> None:
+    response = _client().post(
+        "/clinic/preconsult",
+        json={"messages": [{"role": "user", "content": "发热 3 天，咳嗽"}]},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["structured"]["symptoms"] == ["发热", "咳嗽"]
+    assert payload["disclaimer"]
+
+
+def test_assistant_api() -> None:
+    response = _client().post("/clinic/assistant", json={"question": "胸痛怎么评估"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["citations"][0]["label"] == "K1"
+
+
+def test_empty_preconsult_rejected() -> None:
+    response = _client().post("/clinic/preconsult", json={"messages": []})
+    assert response.status_code == 400
+
+
+def test_kb_stats_endpoint() -> None:
+    response = _client().get("/clinic/api/kb")
+    assert response.status_code == 200
+    payload = response.json()
+    assert "documents" in payload
+    assert payload["disclaimer"]

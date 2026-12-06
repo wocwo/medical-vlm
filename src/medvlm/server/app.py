@@ -43,6 +43,7 @@ from medvlm.schemas import (
     RAGQueryRequest,
     RAGQueryResponse,
 )
+from medvlm.server.clinic import create_clinic_router
 from medvlm.server.pilot import create_pilot_router
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ def create_app(
     app.state.startup_error = None
     # 复核台是独立于模型加载的本地页面，模型未就绪时也应能打开队列。
     app.include_router(create_pilot_router(settings))
+    app.include_router(create_clinic_router(settings))
 
     if settings.server.cors_origins:
         app.add_middleware(
@@ -160,6 +162,7 @@ def create_app(
                 "/rag/query",
                 "/models/info",
                 "/pilot",
+                "/clinic",
             ],
             "disclaimer": settings.safety.disclaimer,
         }

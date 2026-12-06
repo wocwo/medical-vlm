@@ -1,0 +1,288 @@
+"""医院工作台 demo 的路由与页面。
+
+三条链路都明确是“研究原型”：
+* ``/clinic``：预问诊（症状归一 + 红旗 + 知识库引用）；
+* ``/clinic/assistant``：临床知识助手（只引用知识库，不诊断、不开药）；
+* ``/pilot``：已有的影像报告复核台。
+
+没有登录、权限、HIS/PACS、电子签名，也没有真实患者数据；不能当作院内系统。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+from medvlm.clinic import DISCLAIMER, ClinicEngine
+from medvlm.config import Settings
+from medvlm.rag.engine import RagEngine
+
+_MAX_MESSAGES = 20
+_MAX_CONTENT = 2000
+
+
+class Message(BaseModel):
+    role: str = Field(default="user", max_length=16)
+    content: str = Field(default="", max_length=_MAX_CONTENT)
+
+
+class PreconsultRequest(BaseModel):
+    messages: list[Message] = Field(default_factory=list, max_length=_MAX_MESSAGES)
+
+
+class AssistantRequest(BaseModel):
+    question: str = Field(default="", max_length=2000)
+
+
+def _kb_stats(path: Path) -> dict[str, Any]:
+    total = 0
+    reviewed = 0
+    if path.exists():
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    total += 1
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if str(row.get("review_status", "")).lower() == "reviewed":
+                        reviewed += 1
+        except OSError:
+            pass
+    return {"documents": total, "reviewed": reviewed, "unreviewed": max(0, total - reviewed)}
+
+
+def _page(settings: Settings) -> str:
+    stats = _kb_stats(Path(settings.rag.kb_path))
+    kb_label = f"{stats['documents']} 条演示知识"
+    return f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>医院工作台 · MedVLM</title>
+<style>
+:root{{--ink:#152033;--muted:#5b6778;--line:#dbe3ec;--bg:#f4f7fb;--card:#fff;
+--blue:#1f5fa8;--blue-2:#e8f1fb;--red:#a7352b;--amber:#8a5a12}}
+*{{box-sizing:border-box}} body{{margin:0;background:var(--bg);color:var(--ink);
+font:15px/1.65 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}}
+a{{color:var(--blue);text-decoration:none}} a:hover{{text-decoration:underline}}
+.wrap{{max-width:1180px;margin:0 auto;padding:22px 20px 50px}}
+.top{{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}}
+.brand{{display:flex;align-items:center;gap:12px}} .mark{{width:38px;height:38px;border-radius:10px;
+background:var(--blue);color:#fff;display:grid;place-items:center;font-weight:800;letter-spacing:.02em}}
+.brand b{{display:block;font-size:16px}} .brand span{{color:var(--muted);font-size:12px}}
+.nav{{display:flex;gap:14px;font-size:13px;flex-wrap:wrap}}
+.hero{{background:linear-gradient(130deg,#10233d,#1f4d7a);color:#f8fbff;border-radius:14px;
+padding:20px 24px;margin-bottom:18px}} .hero h1{{margin:0 0 6px;font-size:23px;letter-spacing:.01em}}
+.hero p{{margin:0;color:#cfe0f4;font-size:13px;max-width:800px}}
+.hero .badges{{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}}
+.badge{{display:inline-block;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);
+border-radius:999px;padding:3px 9px;font-size:11.5px;color:#eaf3ff}}
+.grid{{display:grid;grid-template-columns:1.05fr .95fr;gap:16px}} @media(max-width:900px){{.grid{{grid-template-columns:1fr}}}}
+.stats{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}} @media(max-width:800px){{.stats{{grid-template-columns:1fr 1fr}}}}
+.stat{{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fbfcfe}}
+.stat b{{display:block;font-size:20px;color:var(--blue)}} .stat span{{font-size:11.5px;color:var(--muted)}}
+.card{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:16px}}
+.card h2{{font-size:16px;margin:0 0 2px}} .sub{{color:var(--muted);font-size:12px;margin:0 0 12px}}
+.notice{{border-left:3px solid var(--blue);background:var(--blue-2);padding:8px 10px;border-radius:0 8px 8px 0;
+font-size:12.5px;color:#24405f;margin:10px 0}}
+.warn{{border-left-color:var(--red);background:#fdf0ee;color:#7a2a22}}
+.chat{{min-height:190px;max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:10px;
+padding:10px;background:#fbfcfe}} .msg{{margin:0 0 10px}} .msg .who{{font-size:11px;color:var(--muted);margin-bottom:2px}}
+.msg.user .bubble{{background:#eaf1fb}} .msg.assistant .bubble{{background:#fff;border:1px solid #e3e9f1}}
+.bubble{{padding:8px 10px;border-radius:9px;font-size:13px;white-space:pre-wrap}}
+.row{{display:flex;gap:8px;margin-top:10px}} .row input{{flex:1;min-width:0;border:1px solid #c9d4e2;
+border-radius:9px;padding:9px 11px;font:inherit;background:#fff}}
+button{{border:0;border-radius:9px;background:var(--blue);color:#fff;padding:9px 14px;font:inherit;
+font-weight:600;cursor:pointer}} button:hover{{background:#184b84}} button.ghost{{background:#eef3f9;color:#24405f}}
+button:disabled{{opacity:.55;cursor:wait}} .hint{{color:var(--muted);font-size:11.5px;margin-top:6px}}
+.chips{{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}} .chip{{border:1px solid #cfdae8;background:#fff;
+border-radius:999px;padding:4px 9px;font-size:12px;color:#33506f;cursor:pointer}}
+.fields{{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}} @media(max-width:600px){{.fields{{grid-template-columns:1fr}}}}
+.field{{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fff}}
+.field .k{{font-size:11px;color:var(--muted);display:block}} .field .v{{font-size:12.5px;word-break:break-word}}
+.tags{{display:flex;gap:5px;flex-wrap:wrap}} .tag{{background:#edf3fa;color:#2b4f75;border-radius:999px;
+padding:2px 7px;font-size:11.5px}} .tag.red{{background:#fbe9e6;color:#8e2f25}}
+.cites{{margin:10px 0 0;padding:0;list-style:none}} .cite{{border-top:1px solid #e8edf3;padding:8px 0;font-size:12.5px}}
+.cite .lab{{display:inline-block;background:#eef4fb;color:#23517c;border-radius:5px;padding:1px 6px;
+font-size:11px;font-weight:700;margin-right:5px}} .cite .src{{color:var(--muted);font-size:11.5px}}
+.cite .ex{{color:#3e4a5a;margin-top:3px}}
+.answer{{font-size:13px;white-space:pre-wrap;background:#fbfcfe;border:1px solid var(--line);
+border-radius:9px;padding:10px;min-height:54px}}
+.kv{{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:8px}}
+.foot{{color:var(--muted);font-size:11.5px;margin-top:18px;line-height:1.7}}
+</style></head><body><div class="wrap">
+<div class="top"><div class="brand"><div class="mark">MV</div><div><b>MedVLM 医院工作台</b>
+<span>预问诊 · 临床助手 · 报告复核</span></div></div>
+<nav class="nav"><a href="/clinic">工作台</a><a href="/pilot">影像复核队列</a>
+<a href="/docs">API</a><a href="/health">健康检查</a></nav></div>
+
+<div class="hero"><h1>把“问诊—检索—复核”放在同一条可追溯链路里</h1>
+<p>预问诊做症状归一与红旗分流；临床助手只回答知识库里有依据的内容；影像报告复核保留
+claim 级证据与人工签字。所有页面都是研究原型，不替代医生。</p>
+<div class="badges"><span class="badge">{kb_label}</span><span class="badge">症状规则 + RAG</span>
+<span class="badge">引用 [K1] 可回到条目</span><span class="badge">非医疗器械</span></div></div>
+
+<div class="grid">
+<section>
+<div class="card"><h2>预问诊</h2><p class="sub">多轮症状整理，不诊断、不开药；红旗直接提示线下就医。</p>
+<div class="chat" id="chat"><div class="msg assistant"><div class="who">预问诊助手</div>
+<div class="bubble">请描述主要不适、持续多久，以及有没有发热、胸痛、呼吸困难、呕吐或意识改变。</div></div></div>
+<div class="chips"><span class="chip">胸痛 2 小时，伴出汗</span><span class="chip">发热 3 天，咳嗽</span>
+<span class="chip">腹痛 1 天，伴呕吐</span></div>
+<div class="row"><input id="msg" placeholder="例如：胸痛 2 小时，伴出汗、恶心" autocomplete="off">
+<button id="send">发送</button><button class="ghost" id="reset">清空</button></div>
+<div class="hint">Enter 发送；信息只用于本次会话，不写入数据库。</div>
+<div id="preFields"></div><div id="preCites"></div></div>
+</section>
+
+<section>
+<div class="card"><h2>临床知识助手</h2><p class="sub">只回答知识库中可引用的内容；没有依据就明确说没有。</p>
+<div class="row"><input id="question" placeholder="例如：急性胸痛的初始评估要点" autocomplete="off">
+<button id="ask">检索</button></div>
+<div class="chips"><span class="chip q">急性胸痛的初始评估要点</span>
+<span class="chip q">发热患者什么情况需要急诊</span><span class="chip q">腹痛伴呕吐怎么评估</span></div>
+<div class="answer" id="answer">输入问题后，会返回知识库要点与 [K1] 引用。</div>
+<div id="askCites"></div>
+<div class="notice warn">助手不做诊断、不推荐处方剂量；知识库是 24 条教材整理稿（unreviewed），
+不能当临床指南使用。导入真实指南前，结果只用于工程演示。</div>
+</div>
+<div class="card"><h2>已有复核链路</h2><p class="sub">影像报告 Agent 的 claim 校验与人工复核。</p>
+<p style="font-size:13px;margin:0 0 10px">404 个测试；40 例配对 13/14 vs 10/14（p=0.25）；
+11 例 DeepSeek 模拟医生短评；12 条种子检索回归。都不是临床证据。</p>
+<a href="/pilot">打开影像复核队列 →</a></div>
+</section>
+</div>
+
+<div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
+<div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
+<div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
+<div class="stat"><b>404</b><span>自动化测试</span></div>
+<div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
+<p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
+
+<div class="foot">研究原型 · 非医疗器械 · 不构成诊断或治疗建议 · 不含真实患者数据<br>
+急症请立即拨打 120 或前往急诊；本页面不处理急症。</div>
+</div>
+<script>
+const chat = document.getElementById('chat');
+const msg = document.getElementById('msg');
+const send = document.getElementById('send');
+const reset = document.getElementById('reset');
+const preFields = document.getElementById('preFields');
+const preCites = document.getElementById('preCites');
+const answer = document.getElementById('answer');
+const askCites = document.getElementById('askCites');
+const question = document.getElementById('question');
+let messages = [];
+
+function esc(s) {{ const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }}
+function bubble(role, text) {{
+  const wrap = document.createElement('div'); wrap.className = 'msg ' + role;
+  wrap.innerHTML = '<div class="who">' + (role === 'user' ? '患者' : '预问诊助手') + '</div>' +
+    '<div class="bubble">' + esc(text) + '</div>';
+  chat.appendChild(wrap); chat.scrollTop = chat.scrollHeight;
+}}
+function tags(items, red) {{
+  if (!items || !items.length) return '<span class="tag">无</span>';
+  return '<div class="tags">' + items.map(x => '<span class="tag' + (red ? ' red' : '') + '">' + esc(x) + '</span>').join('') + '</div>';
+}}
+function renderPre(data) {{
+  const s = data.structured || {{}};
+  preFields.innerHTML = '<div class="fields">' +
+    '<div class="field"><span class="k">主诉</span><span class="v">' + esc(s.chief_complaint || '-') + '</span></div>' +
+    '<div class="field"><span class="k">持续时间</span><span class="v">' + esc(s.duration || '未提供') + '</span></div>' +
+    '<div class="field"><span class="k">症状</span><span class="v">' + tags(s.symptoms) + '</span></div>' +
+    '<div class="field"><span class="k">缺失信息</span><span class="v">' + tags(s.missing) + '</span></div>' +
+    '</div>' + (data.red_flags && data.red_flags.length ? '<div class="notice warn"><b>红旗：</b>' + esc(data.red_flags.join('；')) + '</div>' : '');
+  renderCites(preCites, data.citations);
+}}
+function renderCites(el, items) {{
+  if (!items || !items.length) {{ el.innerHTML = '<p class="hint">本次没有命中可引用知识库条目。</p>'; return; }}
+  el.innerHTML = '<ul class="cites">' + items.map(c => '<li class="cite"><span class="lab">' + esc(c.label) +
+    '</span><b>' + esc(c.title) + '</b> <span class="src">' + esc(c.source) + ' · score ' + esc(c.score) +
+    '</span><div class="ex">' + esc(c.excerpt) + '</div></li>').join('') + '</ul>';
+}}
+async function sendTurn() {{
+  const text = msg.value.trim(); if (!text) return;
+  msg.value = ''; bubble('user', text); messages.push({{role:'user', content:text}});
+  send.disabled = true;
+  try {{
+    const r = await fetch('/clinic/preconsult', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+      body: JSON.stringify({{messages}})}});
+    const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
+    bubble('assistant', data.reply); messages.push({{role:'assistant', content:data.reply}}); renderPre(data);
+  }} catch (e) {{ bubble('assistant', '预问诊暂时不可用：' + e.message); }}
+  finally {{ send.disabled = false; msg.focus(); }}
+}}
+async function ask() {{
+  const q = question.value.trim(); if (!q) return;
+  answer.textContent = '检索中…'; askCites.innerHTML = '';
+  try {{
+    const r = await fetch('/clinic/assistant', {{method:'POST', headers:{{'Content-Type':'application/json'}},
+      body: JSON.stringify({{question:q}})}});
+    const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
+    answer.textContent = data.answer; renderCites(askCites, data.citations);
+  }} catch (e) {{ answer.textContent = '检索失败：' + e.message; }}
+}}
+send.addEventListener('click', sendTurn);
+msg.addEventListener('keydown', e => {{ if (e.key === 'Enter') sendTurn(); }});
+document.getElementById('ask').addEventListener('click', ask);
+question.addEventListener('keydown', e => {{ if (e.key === 'Enter') ask(); }});
+reset.addEventListener('click', () => {{ messages = []; chat.innerHTML = '<div class="msg assistant"><div class="who">预问诊助手</div><div class="bubble">请描述主要不适、持续多久，以及有没有发热、胸痛、呼吸困难、呕吐或意识改变。</div></div>'; preFields.innerHTML = ''; preCites.innerHTML = ''; msg.focus(); }});
+document.querySelectorAll('.chips .chip').forEach(chip => chip.addEventListener('click', () => {{
+  if (chip.classList.contains('q')) {{ question.value = chip.textContent; ask(); }}
+  else {{ msg.value = chip.textContent; msg.focus(); }}
+}}));
+</script></body></html>"""
+
+
+def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> APIRouter:
+    router = APIRouter()
+    state: dict[str, Any] = {"engine": engine}
+
+    def clinic_engine() -> ClinicEngine:
+        if state["engine"] is None:
+            try:
+                state["engine"] = ClinicEngine(RagEngine.open(settings.rag))
+            except Exception:
+                # 索引/依赖没准备好时仍允许打开工作台；检索会显示“无依据”。
+                state["engine"] = ClinicEngine(None)
+        return state["engine"]
+
+    @router.get("/clinic", response_class=HTMLResponse)
+    async def clinic_page() -> str:
+        return _page(settings)
+
+    @router.get("/clinic/api/kb")
+    async def clinic_kb() -> dict[str, Any]:
+        stats = _kb_stats(Path(settings.rag.kb_path))
+        return {"kb_path": str(settings.rag.kb_path), **stats, "disclaimer": DISCLAIMER}
+
+    @router.post("/clinic/preconsult")
+    async def preconsult(payload: PreconsultRequest) -> dict[str, Any]:
+        messages = [
+            {"role": item.role, "content": item.content.strip()}
+            for item in payload.messages
+            if item.content.strip()
+        ]
+        if not messages:
+            raise HTTPException(status_code=400, detail="至少提供一条症状描述")
+        return clinic_engine().preconsult(messages).as_dict()
+
+    @router.post("/clinic/assistant")
+    async def assistant(payload: AssistantRequest) -> dict[str, Any]:
+        question = payload.question.strip()
+        if not question:
+            raise HTTPException(status_code=400, detail="问题不能为空")
+        return clinic_engine().assistant(question)
+
+    return router
