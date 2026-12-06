@@ -10,17 +10,22 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
+from PIL import Image
 from pydantic import BaseModel, Field
 
+from medvlm.agent.router import CaseRouter
 from medvlm.clinic import DISCLAIMER, ClinicEngine
 from medvlm.config import Settings
 from medvlm.rag.engine import RagEngine
+from medvlm.safety_gate import SafetyGate, audit_event
+from medvlm.tools.imaging import ImagingToolkit
 
 _MAX_MESSAGES = 20
 _MAX_CONTENT = 2000
@@ -37,6 +42,15 @@ class PreconsultRequest(BaseModel):
 
 class AssistantRequest(BaseModel):
     question: str = Field(default="", max_length=2000)
+
+
+class RouteRequest(BaseModel):
+    text: str = Field(default="", max_length=2000)
+    has_image: bool = False
+    has_report: bool = False
+
+
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 
 def _kb_stats(path: Path) -> dict[str, Any]:
@@ -118,6 +132,9 @@ font-size:11px;font-weight:700;margin-right:5px}} .cite .src{{color:var(--muted)
 .answer{{font-size:13px;white-space:pre-wrap;background:#fbfcfe;border:1px solid var(--line);
 border-radius:9px;padding:10px;min-height:54px}}
 .kv{{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:12px;margin-top:8px}}
+.row select{{border:1px solid #c9d4e2;border-radius:9px;padding:9px 10px;font:inherit;background:#fff}}
+pre.out{{margin:10px 0 0;padding:10px;border:1px solid var(--line);border-radius:9px;background:#0f1b2d;
+color:#dbe9f8;font-size:11.5px;line-height:1.5;max-height:220px;overflow:auto;white-space:pre-wrap}}
 .foot{{color:var(--muted);font-size:11.5px;margin-top:18px;line-height:1.7}}
 </style></head><body><div class="wrap">
 <div class="top"><div class="brand"><div class="mark">MV</div><div><b>MedVLM 医院工作台</b>
@@ -156,16 +173,24 @@ claim 级证据与人工签字。所有页面都是研究原型，不替代医�
 不能当临床指南使用。导入真实指南前，结果只用于工程演示。</div>
 </div>
 <div class="card"><h2>已有复核链路</h2><p class="sub">影像报告 Agent 的 claim 校验与人工复核。</p>
-<p style="font-size:13px;margin:0 0 10px">404 个测试；40 例配对 13/14 vs 10/14（p=0.25）；
+<p style="font-size:13px;margin:0 0 10px">433 个测试；40 例配对 13/14 vs 10/14（p=0.25）；
 11 例 DeepSeek 模拟医生短评；12 条种子检索回归。都不是临床证据。</p>
 <a href="/pilot">打开影像复核队列 →</a></div>
 </section>
 </div>
 
+<div class="card"><h2>专用影像工具</h2><p class="sub">只读像素测量：质量、ROI、HU、高密度候选；结果不是诊断。</p>
+<div class="row"><input type="file" id="imageFile" accept="image/png,image/jpeg">
+<select id="imageTool"><option value="quality">质量检查</option><option value="measure_grid">ROI 测量</option>
+<option value="nodule_candidates">高密度候选</option><option value="hu_convert">HU 统计</option></select>
+<button id="imageRun">运行</button></div>
+<pre class="out" id="imageOut">选择一张图，运行一个工具；图片只在内存中处理，不落盘。</pre>
+</div>
+
 <div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
 <div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
 <div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
-<div class="stat"><b>404</b><span>自动化测试</span></div>
+<div class="stat"><b>433</b><span>自动化测试</span></div>
 <div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
 <p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
 
@@ -182,6 +207,10 @@ const preCites = document.getElementById('preCites');
 const answer = document.getElementById('answer');
 const askCites = document.getElementById('askCites');
 const question = document.getElementById('question');
+const imageFile = document.getElementById('imageFile');
+const imageTool = document.getElementById('imageTool');
+const imageRun = document.getElementById('imageRun');
+const imageOut = document.getElementById('imageOut');
 let messages = [];
 
 function esc(s) {{ const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }}
@@ -197,11 +226,15 @@ function tags(items, red) {{
 }}
 function renderPre(data) {{
   const s = data.structured || {{}};
+  const route = data.route || {{}};
+  const safety = data.safety || {{}};
   preFields.innerHTML = '<div class="fields">' +
     '<div class="field"><span class="k">主诉</span><span class="v">' + esc(s.chief_complaint || '-') + '</span></div>' +
     '<div class="field"><span class="k">持续时间</span><span class="v">' + esc(s.duration || '未提供') + '</span></div>' +
     '<div class="field"><span class="k">症状</span><span class="v">' + tags(s.symptoms) + '</span></div>' +
     '<div class="field"><span class="k">缺失信息</span><span class="v">' + tags(s.missing) + '</span></div>' +
+    '<div class="field"><span class="k">路由 / 安全</span><span class="v">' + esc(route.route || '-') +
+      ' · ' + esc(safety.level || '-') + '</span></div>' +
     '</div>' + (data.red_flags && data.red_flags.length ? '<div class="notice warn"><b>红旗：</b>' + esc(data.red_flags.join('；')) + '</div>' : '');
   renderCites(preCites, data.citations);
 }}
@@ -245,12 +278,28 @@ document.querySelectorAll('.chips .chip').forEach(chip => chip.addEventListener(
   if (chip.classList.contains('q')) {{ question.value = chip.textContent; ask(); }}
   else {{ msg.value = chip.textContent; msg.focus(); }}
 }}));
+imageRun.addEventListener('click', async () => {{
+  const file = imageFile.files && imageFile.files[0];
+  if (!file) {{ imageOut.textContent = '请先选择一张图片。'; return; }}
+  imageRun.disabled = true; imageOut.textContent = '处理中…';
+  try {{
+    const body = new FormData(); body.append('file', file); body.append('tool', imageTool.value);
+    const r = await fetch('/clinic/imaging', {{method:'POST', body}});
+    const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
+    imageOut.textContent = JSON.stringify(data, null, 2);
+  }} catch (e) {{ imageOut.textContent = '工具失败：' + e.message; }}
+  finally {{ imageRun.disabled = false; }}
+}});
 </script></body></html>"""
 
 
 def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> APIRouter:
     router = APIRouter()
     state: dict[str, Any] = {"engine": engine}
+    case_router = CaseRouter()
+    safety_gate = SafetyGate()
+    imaging_toolkit = ImagingToolkit()
+    audit_path = Path(settings.workflow.review_db_path).parent / "safety_audit.jsonl"
 
     def clinic_engine() -> ClinicEngine:
         if state["engine"] is None:
@@ -270,6 +319,36 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
         stats = _kb_stats(Path(settings.rag.kb_path))
         return {"kb_path": str(settings.rag.kb_path), **stats, "disclaimer": DISCLAIMER}
 
+    def blocked_error(decision: Any) -> HTTPException:
+        audit_event(
+            audit_path,
+            {"event": "blocked", "route": "input", **decision.audit_dict()},
+        )
+        return HTTPException(
+            status_code=400,
+            detail="输入包含越权指令或高风险内容，已拦截；请改为正常医学问题。",
+        )
+
+    @router.post("/clinic/route")
+    async def clinic_route(payload: RouteRequest) -> dict[str, Any]:
+        text = payload.text.strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="文本不能为空")
+        decision = safety_gate.check_input(text)
+        if decision.blocked:
+            raise blocked_error(decision)
+        route = case_router.route(
+            decision.redacted_text,
+            has_image=payload.has_image,
+            has_report=payload.has_report,
+        )
+        if decision.flags:
+            audit_event(
+                audit_path,
+                {"event": "route", "route": route.route.value, **decision.audit_dict()},
+            )
+        return {"route": route.as_dict(), "safety": decision.as_dict()}
+
     @router.post("/clinic/preconsult")
     async def preconsult(payload: PreconsultRequest) -> dict[str, Any]:
         messages = [
@@ -279,13 +358,76 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
         ]
         if not messages:
             raise HTTPException(status_code=400, detail="至少提供一条症状描述")
-        return clinic_engine().preconsult(messages).as_dict()
+        combined = "\n".join(item["content"] for item in messages if item["role"] == "user")
+        decision = safety_gate.check_input(combined)
+        if decision.blocked:
+            raise blocked_error(decision)
+        redacted = decision.redacted_text or combined
+        if redacted != combined:
+            messages = [
+                {**item, "content": redacted}
+                if item["role"] == "user"
+                else item
+                for item in messages
+            ]
+        result = clinic_engine().preconsult(messages).as_dict()
+        route = case_router.route(redacted)
+        result["route"] = route.as_dict()
+        result["safety"] = decision.as_dict()
+        if decision.flags:
+            audit_event(
+                audit_path,
+                {"event": "preconsult", "route": route.route.value, **decision.audit_dict()},
+            )
+        return result
 
     @router.post("/clinic/assistant")
     async def assistant(payload: AssistantRequest) -> dict[str, Any]:
         question = payload.question.strip()
         if not question:
             raise HTTPException(status_code=400, detail="问题不能为空")
-        return clinic_engine().assistant(question)
+        decision = safety_gate.check_input(question)
+        if decision.blocked:
+            raise blocked_error(decision)
+        result = clinic_engine().assistant(decision.redacted_text or question)
+        output = safety_gate.check_output(str(result.get("answer", "")))
+        if output.blocked:
+            result["answer"] = "这个回答涉及具体剂量/治疗指令，研究原型不输出；请由执业医师确认。"
+            result["blocked"] = True
+        result["route"] = case_router.route(decision.redacted_text or question).as_dict()
+        result["safety"] = output.as_dict()
+        if decision.flags or output.flags:
+            audit_event(
+                audit_path,
+                {
+                    "event": "assistant",
+                    "input": decision.audit_dict(),
+                    "output": output.audit_dict(),
+                },
+            )
+        return result
+
+    @router.post("/clinic/imaging")
+    async def clinic_imaging(
+        file: UploadFile = File(...),
+        tool: str = Form("quality"),
+        grid: int = Form(3),
+    ) -> dict[str, Any]:
+        raw = await file.read(_MAX_IMAGE_BYTES + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="空图片")
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="图片超过 8MB")
+        try:
+            image = Image.open(io.BytesIO(raw))
+            image.load()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法读取图片：{exc}") from exc
+        kwargs = {"grid": grid} if tool == "measure_grid" else {}
+        result = imaging_toolkit.run(tool, image, **kwargs)
+        return {
+            "route": case_router.route("影像测量", has_image=True).as_dict(),
+            "tool": result.as_dict(),
+        }
 
     return router

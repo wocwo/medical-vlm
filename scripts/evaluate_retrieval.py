@@ -23,6 +23,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--index", default="data/index/seed")
     parser.add_argument("--top-k", type=int, default=4)
     parser.add_argument("--out", default="reports/retrieval_seed.json")
+    parser.add_argument(
+        "--v2",
+        action="store_true",
+        help="query expansion + lexical rerank (RagEngine.retrieve_v2)",
+    )
     args = parser.parse_args(argv)
 
     cases = load_retrieval_cases(args.cases)
@@ -30,7 +35,12 @@ def main(argv: list[str] | None = None) -> int:
         RAGSettings(kb_path=Path(args.kb), index_dir=Path(args.index), top_k=args.top_k),
         auto_build=True,
     )
-    report = evaluate_retrieval(cases, engine, top_k=args.top_k)
+
+    class V2Retriever:
+        def retrieve(self, query: str, *, top_k: int = 4):
+            return engine.retrieve_v2(query, top_k=top_k)
+
+    report = evaluate_retrieval(cases, V2Retriever() if args.v2 else engine, top_k=args.top_k)
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

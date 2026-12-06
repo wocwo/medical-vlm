@@ -1,11 +1,11 @@
-# 医院工作台（0.13.0，研究 demo）
+# 医院工作台（0.15.0，研究 demo）
 
 这页是“参考医院项目”的功能同构演示：**预问诊 + 知识库检索 + 临床助手 + 影像复核**。
 它不是院内系统，没有真实患者数据、PACS/HIS、RBAC、电子签名和多院部署。
 
 ![医院工作台](assets/clinic-home.png)
 
-## 四条链路
+## 六条链路
 
 | 链路 | 实现 | 边界 |
 | --- | --- | --- |
@@ -13,6 +13,8 @@
 | 知识库 `/clinic/assistant` | `RagEngine` 检索 24 条演示知识，返回 `[K1]` 引用与原文片段 | 知识库 `unreviewed`，不能当指南 |
 | 临床助手 | 只回答“知识库怎么说”，无命中就明确说没有依据 | 不诊断、不开药、不推荐剂量 |
 | 影像复核 `/pilot` | claim 校验、队列、改稿、approve/reject、DeepSeek 合成短评 | 合成评审，不是真实 reader study |
+| 路由 `/clinic/route` | 规则路由到预问诊/知识/影像/复核，返回 route/confidence/safety_level | 规则路由，不是临床分诊 |
+| 影像工具 `/clinic/imaging` | quality / measure_grid / nodule_candidates / hu_convert 四个只读工具 | 像素测量，不是诊断 |
 
 ## 本地启动
 
@@ -35,10 +37,18 @@ curl -X POST http://localhost:8080/clinic/preconsult \
 curl -X POST http://localhost:8080/clinic/assistant \
   -H "Content-Type: application/json" \
   -d '{"question":"肺栓塞 CTPA 的直接征象"}'
+
+curl -X POST http://localhost:8080/clinic/route \
+  -H "Content-Type: application/json" \
+  -d '{"text":"胸痛 2 小时，伴出汗"}'
+
+curl -X POST http://localhost:8080/clinic/imaging \
+  -F "file=@data/samples/synthetic_ct.jpg" -F "tool=measure_grid"
 ```
 
-预问诊返回 `reply / structured / citations / red_flags / disclaimer`；临床助手返回
-`answer / citations / disclaimer`。
+预问诊返回 `reply / structured / citations / red_flags / route / safety / disclaimer`；
+临床助手返回 `answer / citations / route / safety / disclaimer`；`/clinic/imaging` 返回
+工具名、参数、ROI/候选与 `source=imaging.<tool>`。
 
 ## 知识库与评测
 
@@ -60,15 +70,34 @@ curl -X POST http://localhost:8080/clinic/assistant \
 
 命中后只提示“立即线下就医/120”，不做诊断。规则是安全分流 demo，不是临床指南。
 
+## 路由、影像工具与安全闸门（0.15.0）
+
+- **规则路由器**：`CaseRouter` 把输入分到 `preconsult / knowledge / imaging / review`；
+  返回 `route / confidence / reason / safety_level / signals`。13 条人工路由回归
+  `route_accuracy=1.000`、`level_accuracy=1.000`；这是回归，不是分诊准确率。
+- **专用影像工具**：`ImagingToolkit` 提供 `quality`（空图/伪影/噪声）、`measure_grid`
+  （3×3 ROI 的 mean/p95/max HU 与高密度面积）、`nodule_candidates`（高密度连通域候选，
+  不是结节诊断）、`hu_convert`（8-bit 近似 HU）。结果带 `source=imaging.<tool>`，可写入 Fact。
+- **RAG v2**：`RagEngine.retrieve_v2` 做领域同义词扩展（PE/CTPA/脑梗/结节/剂量等）→
+  混合召回 → 词面覆盖率 rerank；保留 `retrieve` 兼容旧调用。页级引用仍带
+  `source · version · p.N · section`。
+- **安全闸门**：`SafetyGate` 在输入侧脱敏手机/身份证/邮箱，拦截提示注入，急症升级 B3，
+  剂量/确定性措辞 B2；输出侧拦截具体剂量、手术/化疗指令和确定性诊断。事件写
+  `data/workflow/safety_audit.jsonl`；这是规则层，不是医疗器械级安全系统。
+- 评测脚本：`scripts/evaluate_routing.py`（13 条路由回归）、
+  `scripts/evaluate_retrieval.py --v2`（20 条呼吸/PE query）；两者都是开发回归。
+
 ## 测试
 
 ```bash
 python -m pytest tests/test_clinic.py -q
-python -m pytest -q          # 412 passed, 2 skipped
+python -m pytest -q          # 433 passed, 2 skipped
 ```
 
 `tests/test_clinic.py` 覆盖症状归一、单独胸痛不升级、红旗需要伴随症状、结构化字段、
-无依据拒答、低分不引用、页面渲染、两个 API、空输入、KB 统计。
+无依据拒答、低分不引用、页面渲染、路由/安全/影像 API、PII 脱敏、空输入、KB 统计；
+`tests/test_agent_router.py`、`tests/test_imaging_toolkit.py`、`tests/test_rag_query.py`、
+`tests/test_safety_gate.py` 覆盖新增的四个工程层。
 
 ## 指南 PDF 页级导入（0.14.0）
 

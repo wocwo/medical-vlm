@@ -220,7 +220,8 @@ class ClinicEngine:
         if self.rag is None or not query.strip():
             return []
         try:
-            hits = self.rag.retrieve(query, top_k=top_k)
+            retrieve = getattr(self.rag, "retrieve_v2", None) or self.rag.retrieve
+            hits = retrieve(query, top_k=top_k)
         except Exception:
             return []
         hits = [hit for hit in hits if float(getattr(hit, "score", 0.0) or 0.0) >= MIN_CITATION_SCORE]

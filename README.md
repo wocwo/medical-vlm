@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-412%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-433%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -26,7 +26,9 @@
 - **DeepSeek 模拟医生短评**：没有真实 reader study 时，用 DeepSeek 只读报告文本与工具事实，生成结构化短评（决策/四维评分/是否覆盖），写入 sidecar 并在 `/pilot` 展示；**合成评审，不是真实医生**。
 - **医院工作台 demo**：`/clinic` 把预问诊（症状归一 + 红旗 + 缺失项）、知识库检索、临床助手和 `/pilot` 影像复核放在同一页；24 条演示知识、12 条种子检索 query，明确标注 `unreviewed`，不是 5000 份医院 SOP。
 - **指南 PDF 页级导入**：manifest + PyMuPDF 清洗/分页/chunk，保留 `doc_id/page/section/version/license`；引用显示到 `p.N`，不再只给文档名。
-- **可运行的证据，不是概念图**：`412 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **多 Agent 路由 + 专用影像工具**：规则路由到预问诊/知识/影像/复核；质量、ROI、HU、高密度候选四个只读影像工具，13 条路由回归 13/13。
+- **安全闸门**：输入 PII 脱敏、提示注入拦截、B0–B4 分级；输出拦截具体剂量/手术化疗指令/确定性诊断，事件写 `safety_audit.jsonl`。
+- **可运行的证据，不是概念图**：`433 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
 - **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
@@ -38,8 +40,10 @@
 | 真实 UI 截图 + 可复现测试 + JSONL trace | 开箱即用的 SOTA 模型 |
 | 展示了证据绑定、危险信号与人工确认该怎么做 | 通过 NMPA/FDA 认证的软件 |
 | DeepSeek 模拟短评用于机制评估与回归 | 真实放射科医生 reader study 或临床验证 |
+| 规则路由 + B0–B4 安全闸门 + 审计事件 | 经过临床验证的分诊/安全系统 |
+| 4 个只读影像工具（质量/ROI/HU/候选） | 病灶检测/诊断模型 |
 
-## 医院工作台（0.13.0，研究 demo）
+## 医院工作台（0.15.0，研究 demo）
 
 ![医院工作台](docs/assets/clinic-home.png)
 
@@ -50,6 +54,8 @@
 | 预问诊 | 症状词表归一、持续时间抽取、红旗规则、缺失项、下一问 | 规则 + demo，不是分诊诊断 |
 | 临床助手 | RAG 检索 24 条演示知识，返回 `[K1]` 引用与原文 | 知识库 `unreviewed`，不能当指南 |
 | 影像复核 | `/pilot` claim 校验、队列、改稿、approve/reject、DeepSeek 合成短评 | 合成评审，不是真实 reader study |
+| 路由 / 安全 | `/clinic/route` 规则路由 + B0–B4 安全分级 + PII 脱敏/注入拦截 | 规则层，不是分诊/临床安全系统 |
+| 影像工具 | `/clinic/imaging`：质量、ROI、HU、高密度候选四个只读工具 | 像素测量，不是诊断 |
 
 ```bash
 python -m medvlm serve --mock --port 8080
@@ -105,13 +111,37 @@ python scripts/ingest_guidelines.py \
 真实指南 benchmark。真实评测至少需要 30–50 份授权 PDF、60–100 条医生标注
 query 和版本管理。详见 [data/guidelines/README.md](data/guidelines/README.md)。
 
+## 多 Agent 路由、影像工具与安全闸门（0.15.0，实验）
+
+参考项目的能力被拆成可测试的工程层，而不是“又加几个页面”：
+
+- **路由**：`CaseRouter` → `preconsult / knowledge / imaging / review`，输出 route、reason、
+  confidence、B0–B4；13 条人工路由回归 `route_accuracy=1.000`、`level_accuracy=1.000`。
+- **专用影像工具**：`ImagingToolkit` 的 `quality / measure_grid / nodule_candidates /
+  hu_convert`，只做像素测量，结果带 `source=imaging.<tool>`，不是诊断。
+- **RAG v2**：查询同义词扩展 + 混合召回 + 词面覆盖率 rerank；保留旧 `retrieve`，
+  `/clinic/assistant` 优先走 `retrieve_v2`。
+- **安全闸门**：输入侧 PII 脱敏、提示注入拦截、红旗 B3、剂量/确定性 B2；输出侧拦截
+  具体剂量、手术/化疗指令和确定性诊断；事件写 `data/workflow/safety_audit.jsonl`。
+  这是规则层，不是医疗器械级安全系统。
+
+```bash
+python scripts/evaluate_routing.py          # 13 条路由回归
+python scripts/evaluate_retrieval.py --v2   # 20 条呼吸/PE query 的 RAG v2 回归
+curl -s localhost:8080/clinic/route -H 'Content-Type: application/json' \
+  -d '{"text":"胸痛 2 小时，伴出汗"}' | python -m json.tool
+```
+
+**边界**：13/13 是人工构造的路由回归，不是临床分诊准确率；24 条种子知识仍是
+`unreviewed`；安全闸门不能替代医生、伦理审查或院内安全体系。
+
 ## 30 秒跑起来（无需 GPU / 无需模型权重）
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 412 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 433 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -475,7 +505,7 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 412 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 433 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
 **限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
@@ -591,7 +621,7 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 [PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
 
 **验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
-空 reviewer/重复复核/越界影像/状态筛选）；全量 **412 passed / 2 skipped**。
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **433 passed / 2 skipped**。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 
@@ -661,6 +691,11 @@ python scripts/evaluate_iu_xray_adapter.py --data-dir data/iu_xray_en_smoke \
 | POST | `/diagnose/json` | base64 影像，前端/脚本推荐 |
 | POST | `/diagnose/dicom` | DICOM 上传，可指定窗宽预设 |
 | POST | `/rag/query` | 只检索知识库 |
+| GET | `/clinic` | 医院工作台（预问诊 + 知识助手 + 影像工具） |
+| POST | `/clinic/route` | 规则路由 + 安全分级 |
+| POST | `/clinic/imaging` | 四个只读影像工具（multipart） |
+| POST | `/clinic/preconsult` | 预问诊结构化 |
+| POST | `/clinic/assistant` | 知识库临床助手 |
 | GET | `/pilot` | 复核队列；`?status=awaiting_review/approved/rejected` |
 | GET | `/pilot/{review_id}` | 单例复核台；展示 AI 草稿/事实/校验/模拟短评 |
 | POST | `/pilot/{review_id}/review` | 人工 approve/reject |

@@ -18,6 +18,7 @@ from pathlib import Path
 from medvlm.config import RAGSettings, resolve_path
 from medvlm.rag.embeddings import Embedder, create_embedder
 from medvlm.rag.kb import KBDocument, load_documents
+from medvlm.rag.query import expand_query, rerank_hits
 from medvlm.rag.store import Hit, IndexMismatchError, VectorStore
 
 logger = logging.getLogger(__name__)
@@ -133,6 +134,32 @@ class RagEngine:
             query_text=combined,
             lexical_weight=self.settings.hybrid_alpha,
         )
+
+    def retrieve_v2(
+        self,
+        query: str,
+        *,
+        query_hint: str | None = None,
+        top_k: int | None = None,
+        min_score: float | None = None,
+    ) -> list[Hit]:
+        """查询扩展 → 混合召回 → 词面 rerank；保留 ``retrieve`` 兼容旧调用。"""
+
+        query = (query or "").strip()
+        hint = (query_hint or "").strip()
+        if not query and not hint:
+            return []
+        combined = f"{query} {hint}".strip()
+        expanded = expand_query(combined)
+        limit = top_k or self.settings.top_k
+        candidates = self.store.search(
+            self.embedder.encode([expanded])[0],
+            top_k=max(limit * 3, limit + 4),
+            min_score=self.settings.min_score if min_score is None else min_score,
+            query_text=expanded,
+            lexical_weight=self.settings.hybrid_alpha,
+        )
+        return rerank_hits(expanded, candidates, lexical_weight=0.25, top_k=limit)
 
     def select_context(self, hits: Sequence[Hit]) -> tuple[list[Hit], str]:
         """按字符预算挑选条目并生成带编号的上下文。"""

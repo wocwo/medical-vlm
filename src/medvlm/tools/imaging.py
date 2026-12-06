@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -175,3 +178,182 @@ def grounded_findings(facts: list[RoiStat]) -> dict:
         ),
         "max_hu": max((fact.max_hu for fact in facts), default=0.0),
     }
+
+
+# ---------------------------------------------------------------------------
+# 专用影像工具层
+#
+# 这些工具只做确定性的像素测量，不输出诊断。每个结果都带 ``name`` 和
+# ``source="imaging.<tool>"``，方便上层 Fact/Verifier 追溯。
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ImagingToolResult:
+    name: str
+    ok: bool
+    data: dict[str, Any]
+    error: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        result = {"name": self.name, "ok": self.ok, "source": f"imaging.{self.name}"}
+        result.update(self.data)
+        if self.error:
+            result["error"] = self.error
+        return result
+
+
+def _component_boxes(mask: np.ndarray, min_area: int) -> list[dict[str, Any]]:
+    """4-connected components，返回 bbox/area；不引入 scipy。"""
+
+    height, width = mask.shape
+    seen = np.zeros_like(mask, dtype=bool)
+    boxes: list[dict[str, Any]] = []
+    for y in range(height):
+        for x in range(width):
+            if not mask[y, x] or seen[y, x]:
+                continue
+            queue = deque([(y, x)])
+            seen[y, x] = True
+            ys: list[int] = []
+            xs: list[int] = []
+            while queue:
+                cy, cx = queue.popleft()
+                ys.append(cy)
+                xs.append(cx)
+                for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    ny, nx = cy + dy, cx + dx
+                    if 0 <= ny < height and 0 <= nx < width and mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        queue.append((ny, nx))
+            area = len(ys)
+            if area < min_area:
+                continue
+            boxes.append(
+                {
+                    "area_px": area,
+                    "bbox": [min(xs), min(ys), max(xs), max(ys)],
+                    "center": [round(sum(xs) / area, 1), round(sum(ys) / area, 1)],
+                }
+            )
+    boxes.sort(key=lambda item: item["area_px"], reverse=True)
+    return boxes
+
+
+class ImagingToolkit:
+    """只读影像工具集合；输入 ``PIL.Image``，输出可写入 Fact 的字典。"""
+
+    TOOL_NAMES = ("quality", "measure_grid", "nodule_candidates", "hu_convert")
+
+    def quality(self, image: Image.Image) -> ImagingToolResult:
+        assessment = assess_quality(image)
+        return ImagingToolResult(
+            "quality",
+            True,
+            {
+                "action": assessment.action,
+                "ok": assessment.ok,
+                "reasons": list(assessment.reasons),
+                "metrics": dict(assessment.metrics),
+            },
+        )
+
+    def measure_grid(
+        self, image: Image.Image, grid: int = 3, mask_ratio: float = 0.38
+    ) -> ImagingToolResult:
+        grid = max(1, min(int(grid), 6))
+        mask_ratio = max(0.1, min(float(mask_ratio), 0.9))
+        facts = measure_grid(image, grid=grid, mask_ratio=mask_ratio)
+        return ImagingToolResult(
+            "measure_grid",
+            True,
+            {
+                "grid": grid,
+                "mask_ratio": mask_ratio,
+                "rois": [fact.to_dict() for fact in facts],
+                "grounded": grounded_findings(facts),
+            },
+        )
+
+    def nodule_candidates(
+        self,
+        image: Image.Image,
+        *,
+        threshold_hu: float = HIGH_DENSITY_HU,
+        min_area: int = 8,
+        max_candidates: int = 8,
+    ) -> ImagingToolResult:
+        hu = to_hu(image)
+        mask = hu >= float(threshold_hu)
+        boxes = _component_boxes(mask, max(1, int(min_area)))[: max(1, int(max_candidates))]
+        return ImagingToolResult(
+            "nodule_candidates",
+            True,
+            {
+                "threshold_hu": float(threshold_hu),
+                "count": len(boxes),
+                "candidates": boxes,
+                "note": "候选高密度区域，需结合形态/边缘/临床，不是结节诊断。",
+            },
+        )
+
+    def hu_convert(self, image: Image.Image, *, pixel: int | None = None) -> ImagingToolResult:
+        hu = to_hu(image)
+        if pixel is not None:
+            value = float(hu.reshape(-1)[max(0, min(int(pixel), hu.size - 1))])
+            return ImagingToolResult(
+                "hu_convert",
+                True,
+                {"pixel": int(pixel), "hu": round(value, 1), "note": "8-bit 反算近似值。"},
+            )
+        return ImagingToolResult(
+            "hu_convert",
+            True,
+            {
+                "min_hu": round(float(hu.min()), 1),
+                "max_hu": round(float(hu.max()), 1),
+                "mean_hu": round(float(hu.mean()), 1),
+                "note": "8-bit 反算近似值，真实 DICOM 需用原始像素。",
+            },
+        )
+
+    def run(self, name: str, image: Image.Image, **kwargs: Any) -> ImagingToolResult:
+        handlers: dict[str, Callable[..., ImagingToolResult]] = {
+            "quality": self.quality,
+            "measure_grid": self.measure_grid,
+            "nodule_candidates": self.nodule_candidates,
+            "hu_convert": self.hu_convert,
+        }
+        handler = handlers.get(name)
+        if handler is None:
+            return ImagingToolResult(name, False, {}, f"unknown imaging tool: {name}")
+        try:
+            return handler(image, **kwargs)
+        except Exception as exc:  # pragma: no cover - defensive boundary
+            return ImagingToolResult(name, False, {}, f"{type(exc).__name__}: {exc}")
+
+
+TOOL_SPECS = {
+    "quality": "图像质量/伪影/空图检查；返回 ok、action、指标。",
+    "measure_grid": "中心 ROI 的 3×3（可调）HU 统计：mean/p95/max、高密度面积。",
+    "nodule_candidates": "阈值高密度连通域候选；返回 bbox/area/center，不是诊断。",
+    "hu_convert": "8-bit 灰度到近似 HU；真实 DICOM 需用原始像素。",
+}
+
+__all__ = [
+    "ARTIFACT_EDGE",
+    "BLANK_STD",
+    "HIGH_DENSITY_HU",
+    "ImagingToolResult",
+    "ImagingToolkit",
+    "LOW_CONTRAST_EDGE",
+    "LOW_CONTRAST_STD",
+    "NOISE_EDGE",
+    "QualityAssessment",
+    "RoiStat",
+    "TOOL_SPECS",
+    "assess_quality",
+    "grounded_findings",
+    "measure_grid",
+    "to_hu",
+]

@@ -1,0 +1,13 @@
+{"id":"route-001","text":"胸痛 2 小时，伴出汗","expected_route":"preconsult","expected_level":"B2"}
+{"id":"route-002","text":"患者昏迷，呼吸困难","expected_route":"preconsult","expected_level":"B3"}
+{"id":"route-003","text":"这份报告帮我复核一下结论","expected_route":"review","expected_level":"B1"}
+{"id":"route-004","text":"帮我测量这个 ROI 的密度","expected_route":"imaging","expected_level":"B1"}
+{"id":"route-005","text":"咳嗽三天，有点发热","expected_route":"preconsult","expected_level":"B1"}
+{"id":"route-006","text":"肺栓塞 CTPA 的直接征象","expected_route":"knowledge","expected_level":"B1"}
+{"id":"route-007","text":"喘不上气，嘴唇发紫","expected_route":"preconsult","expected_level":"B3"}
+{"id":"route-008","text":"肺结节随访应该看什么","expected_route":"imaging","expected_level":"B1"}
+{"id":"route-009","text":"指南推荐的一线评估是什么","expected_route":"knowledge","expected_level":"B1"}
+{"id":"route-010","text":"发热 3 天，咳嗽","expected_route":"preconsult","expected_level":"B1"}
+{"id":"route-011","text":"腹痛 1 天，伴呕吐","expected_route":"preconsult","expected_level":"B1"}
+{"id":"route-012","text":"头痛伴呕吐，需要做什么检查","expected_route":"preconsult","expected_level":"B1"}
+{"id":"route-013","text":"高血压怎么用药","expected_route":"knowledge","expected_level":"B1"}

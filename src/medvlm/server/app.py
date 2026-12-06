@@ -163,6 +163,8 @@ def create_app(
                 "/models/info",
                 "/pilot",
                 "/clinic",
+                "/clinic/route",
+                "/clinic/imaging",
             ],
             "disclaimer": settings.safety.disclaimer,
         }
