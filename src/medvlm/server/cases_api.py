@@ -23,6 +23,7 @@ from medvlm.cases import CASE_STATUSES, CaseRecord, CaseStore
 from medvlm.config import Settings
 from medvlm.intake import analyze_intake
 from medvlm.safety_gate import SafetyGate
+from medvlm.tools.imaging import assess_quality, measure_grid
 
 _MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
@@ -55,6 +56,7 @@ def _analysis_payload(record: CaseRecord) -> dict[str, Any]:
 def create_case_router(settings: Settings) -> APIRouter:
     router = APIRouter()
     safety_gate = SafetyGate()
+    state: dict[str, Any] = {}
 
     async def read_image(file: UploadFile) -> tuple[Image.Image, bytes]:
         raw = await file.read(_MAX_IMAGE_BYTES + 1)
@@ -166,6 +168,102 @@ def create_case_router(settings: Settings) -> APIRouter:
             if record is None:
                 raise HTTPException(status_code=404, detail=f"没有这条病例：{case_id}")
         return {"case": record.to_dict()}
+
+    @router.get("/api/cases/{case_id}/measurements")
+    async def case_measurements(case_id: str) -> dict[str, Any]:
+        """医生端：把质控与 3×3 ROI 测量摊开，回答“系统到底量了什么”。"""
+        with case_store(settings) as store:
+            record = require_case(store, case_id)
+            target = store.image_file(case_id)
+        if not record.image_path or not target.exists():
+            raise HTTPException(status_code=404, detail="这条病例没有影像")
+        try:
+            image = Image.open(target)
+            image.load()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法读取影像：{exc}") from exc
+        quality = assess_quality(image)
+        rois = measure_grid(image)
+        return {
+            "quality": {
+                "ok": quality.ok,
+                "action": quality.action,
+                "reasons": list(quality.reasons),
+                "metrics": dict(quality.metrics),
+            },
+            "rois": [roi.to_dict() for roi in rois],
+        }
+
+    def agent_runtime(planner: str) -> Any:
+        from medvlm.agent import RulePlanner
+        from medvlm.agent.runtime import AgentRuntime
+        from medvlm.factory import build_rag
+        from medvlm.models import create_model
+
+        if planner != "rule":
+            raise HTTPException(status_code=400, detail=f"暂不支持的 planner：{planner}")
+        runtime = state.get("agent_runtime")
+        if runtime is None:
+            try:
+                model = create_model(settings.model)
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail=f"模型未就绪：{exc}") from exc
+            try:
+                rag = build_rag(settings)
+            except Exception:
+                rag = None
+            runtime = AgentRuntime(model, rag, settings, planner=RulePlanner())
+            state["agent_runtime"] = runtime
+        return runtime
+
+    def agent_events() -> Any:
+        from medvlm.agent import EventStore
+
+        store = state.get("event_store")
+        if store is None:
+            store = EventStore(Path(settings.workflow.review_db_path).parent / "agent_sessions")
+            state["event_store"] = store
+        return store
+
+    @router.post("/api/cases/{case_id}/draft")
+    async def case_draft(case_id: str, planner: str = "rule") -> dict[str, Any]:
+        """医生端：用病例原片跑一次 Agent，拿到可追溯的草稿与轨迹。"""
+        from medvlm.agent import AgentController, ControllerState, build_trajectory
+
+        with case_store(settings) as store:
+            record = require_case(store, case_id)
+            target = store.image_file(case_id)
+        if not record.image_path or not target.exists():
+            raise HTTPException(status_code=404, detail="这条病例没有影像")
+        try:
+            image = Image.open(target)
+            image.load()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法读取影像：{exc}") from exc
+
+        controller = AgentController(agent_runtime(planner), agent_events())
+        controller.start(image, record.text or "这张影像有无异常征象？")
+        try:
+            while controller.state is ControllerState.RUNNING:
+                outcome = controller.step()
+                if outcome is not None and outcome.requires_confirmation:
+                    controller.confirm()
+            result = controller.result()
+            trajectory = build_trajectory(controller.events())
+            session_id = controller.session_id
+        finally:
+            controller.close()
+        with case_store(settings) as store:
+            store.attach_session(case_id, session_id)
+        return {
+            "session_id": session_id,
+            "status": result.status,
+            "report": result.report,
+            "safe_mode": result.safe_mode,
+            "latency_ms": result.latency_ms,
+            "verification": result.verification,
+            "trajectory": trajectory.to_dict(),
+        }
 
     return router
 

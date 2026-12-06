@@ -52,6 +52,7 @@ class CaseRecord:
     doctor_note: str = ""
     doctor_impression: str = ""
     assessed_at: str = ""
+    agent_session_id: str = ""
 
     @property
     def has_image(self) -> bool:
@@ -76,6 +77,7 @@ class CaseRecord:
             "doctor_note": self.doctor_note,
             "doctor_impression": self.doctor_impression,
             "assessed_at": self.assessed_at,
+            "agent_session_id": self.agent_session_id,
         }
 
 
@@ -108,10 +110,20 @@ class CaseStore:
                 doctor TEXT NOT NULL DEFAULT '',
                 doctor_note TEXT NOT NULL DEFAULT '',
                 doctor_impression TEXT NOT NULL DEFAULT '',
-                assessed_at TEXT NOT NULL DEFAULT ''
+                assessed_at TEXT NOT NULL DEFAULT '',
+                agent_session_id TEXT NOT NULL DEFAULT ''
             )
             """
         )
+        columns = {
+            str(row["name"])
+            for row in self._connection.execute("PRAGMA table_info(patient_cases)")
+        }
+        if "agent_session_id" not in columns:
+            # 0.29 之前的病例没有这一列，就地补上，不重建表。
+            self._connection.execute(
+                "ALTER TABLE patient_cases ADD COLUMN agent_session_id TEXT NOT NULL DEFAULT ''"
+            )
         self._connection.commit()
 
     def __enter__(self) -> CaseStore:
@@ -231,6 +243,17 @@ class CaseStore:
             return None
         return self.get(case_id)
 
+    def attach_session(self, case_id: str, session_id: str) -> CaseRecord | None:
+        """记下“这条病例的 AI 草稿出自哪个 Agent 会话”，供医生追溯。"""
+        cursor = self._connection.execute(
+            "UPDATE patient_cases SET agent_session_id = ? WHERE case_id = ?",
+            (session_id.strip(), case_id),
+        )
+        self._connection.commit()
+        if cursor.rowcount == 0:
+            return None
+        return self.get(case_id)
+
     def _row(self, row: sqlite3.Row) -> CaseRecord:
         return CaseRecord(
             case_id=str(row["case_id"]),
@@ -250,6 +273,7 @@ class CaseStore:
             doctor_note=str(row["doctor_note"] or ""),
             doctor_impression=str(row["doctor_impression"] or ""),
             assessed_at=str(row["assessed_at"] or ""),
+            agent_session_id=str(row["agent_session_id"] or ""),
         )
 
 

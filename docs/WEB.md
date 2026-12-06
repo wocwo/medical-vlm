@@ -75,6 +75,20 @@ quality / not_diagnosis / disclaimer`。这段文字由 `src/medvlm/patient.py` 
 - Windows 沙箱里 `vite build` 可能因 esbuild 子进程管道报 `spawn EPERM`，需要一次不受限的执行。
 - `web/dist` 在 `.gitignore` 里，不入库。
 
+## 医生端工作流（0.30.0）
+
+医生端导航只有三项：**工作台 / 患者病例 / 复核队列**。原来的“知识助手、影像工具、Agent 会话”
+不再单独成页，而是病例详情里的三块证据：
+
+| 块 | 数据来源 | 作用 |
+|---|---|---|
+| 影像与测量 | `GET /api/cases/{id}/measurements` | 质控结论 + 9 个 ROI 的 HU 与高密度面积 |
+| 相关指南 | `POST /clinic/assistant`（用病例原文） | 最多 3 条带页码的引用，无命中则隐藏 |
+| AI 复核草稿 | `POST /api/cases/{id}/draft` | 跑一次 Agent 会话，返回轨迹、草稿与校验结果 |
+
+草稿的会话 id 会写回病例（`agent_session_id`），可用
+`python -m medvlm agent replay --session <id> --events data/workflow/agent_sessions` 重放。
+
 ## 患者病例（0.29.0）
 
 - 患者端 `/patient`：填症状、可选上传影像 → 得到病例编号 + 分析（方向、依据、影像所见、测量明细、下一步）。编号可以随时重新打开。

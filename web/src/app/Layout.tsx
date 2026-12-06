@@ -4,13 +4,9 @@ import { api, type Health } from "../api";
 import { useRole } from "./role";
 
 const DOCTOR_NAV = [
-  { to: "/", label: "概览", hint: "服务状态与入口", end: true },
-  { to: "/cases", label: "患者病例", hint: "按编号看记录与原片" },
-  { to: "/preconsult", label: "预问诊", hint: "症状整理与分流" },
-  { to: "/assistant", label: "知识助手", hint: "指南原文与引用" },
-  { to: "/imaging", label: "影像工具", hint: "质控与 ROI 测量" },
-  { to: "/agent", label: "Agent 会话", hint: "工具轨迹与重放" },
-  { to: "/reviews", label: "复核队列", hint: "批准 / 驳回草稿" },
+  { to: "/", label: "工作台", hint: "待处理病例与队列", end: true },
+  { to: "/cases", label: "患者病例", hint: "按编号接诊、写诊断" },
+  { to: "/reviews", label: "复核队列", hint: "批准 / 驳回 AI 草稿" },
 ];
 
 const PATIENT_NAV = [{ to: "/patient", label: "我的分析", hint: "症状与影像的初步分析", end: true }];

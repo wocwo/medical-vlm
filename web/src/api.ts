@@ -241,6 +241,22 @@ export interface CaseRow {
   doctor_note: string;
   doctor_impression: string;
   assessed_at: string;
+  agent_session_id: string;
+}
+
+export interface CaseMeasurement {
+  quality: { ok: boolean; action: string; reasons: string[]; metrics: Record<string, number> };
+  rois: Roi[];
+}
+
+export interface CaseDraft {
+  session_id: string;
+  status: string;
+  report: string;
+  safe_mode: boolean;
+  latency_ms: number;
+  verification: Verification;
+  trajectory: Trajectory;
 }
 
 export interface CaseDetail {
@@ -399,4 +415,12 @@ export const api = {
     ),
 
   caseImageUrl: (caseId: string) => `/api/cases/${encodeURIComponent(caseId)}/image`,
+
+  caseMeasurements: (caseId: string) =>
+    request<CaseMeasurement>(`/api/cases/${encodeURIComponent(caseId)}/measurements`),
+
+  caseDraft: (caseId: string, planner = "rule") =>
+    request<CaseDraft>(`/api/cases/${encodeURIComponent(caseId)}/draft?planner=${encodeURIComponent(planner)}`, {
+      method: "POST",
+    }),
 };

@@ -132,3 +132,47 @@ def test_emergency_submission_is_marked_urgent_for_the_queue(tmp_path: Path) -> 
     assert body["case"]["severity"] == "urgent"
     listing = client.get("/api/cases").json()
     assert listing["cases"][0]["severity"] == "urgent"
+
+
+def test_case_measurements_expose_quality_and_rois(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    case_id = client.post(
+        "/clinic/patient/cases",
+        files={"file": ("scan.png", _phantom(), "image/png")},
+        data={"text": "体检发现异常"},
+    ).json()["case"]["case_id"]
+
+    response = client.get(f"/api/cases/{case_id}/measurements")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["quality"]["action"]
+    assert len(body["rois"]) == 9
+    hottest = max(body["rois"], key=lambda roi: roi["max_hu"])
+    assert hottest["max_hu"] >= 55
+
+
+def test_measurements_need_an_image(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    case_id = client.post("/clinic/patient/cases", data={"text": "咳嗽"}).json()["case"]["case_id"]
+    assert client.get(f"/api/cases/{case_id}/measurements").status_code == 404
+    assert client.post(f"/api/cases/{case_id}/draft").status_code == 404
+
+
+def test_doctor_can_generate_a_traced_agent_draft(tmp_path: Path) -> None:
+    client = _client(tmp_path)
+    case_id = client.post(
+        "/clinic/patient/cases",
+        files={"file": ("scan.png", _phantom(), "image/png")},
+        data={"text": "这张 CT 有异常吗"},
+    ).json()["case"]["case_id"]
+
+    response = client.post(f"/api/cases/{case_id}/draft")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["session_id"]
+    assert body["status"] in {"completed", "refused"}
+    assert body["trajectory"]["steps"]
+    assert body["trajectory"]["ok"] is True
+
+    opened = client.get(f"/api/cases/{case_id}").json()["case"]
+    assert opened["agent_session_id"] == body["session_id"]

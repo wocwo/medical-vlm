@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, type CaseDetail as CaseDetailBody } from "../api";
-import { Button, Card, ErrorBox, KeyValue, Pill, Spinner, formatTime, statusTone } from "../components/ui";
+import {
+  api,
+  type CaseDetail as CaseDetailBody,
+  type CaseDraft,
+  type CaseMeasurement,
+  type Citation,
+} from "../api";
+import { Button, Card, ErrorBox, KeyValue, Pill, Spinner, formatMs, formatTime, statusTone } from "../components/ui";
 import { PageHeader } from "../app/Layout";
 
 const SEVERITY_TONE = { urgent: "bad", attention: "warn", ok: "ok" } as const;
@@ -22,6 +28,12 @@ export function CaseDetail() {
   const [note, setNote] = useState("");
   const [saved, setSaved] = useState(false);
 
+  const [measurements, setMeasurements] = useState<CaseMeasurement | null>(null);
+  const [guidelines, setGuidelines] = useState<Citation[]>([]);
+  const [draft, setDraft] = useState<CaseDraft | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<Error | null>(null);
+
   const load = async () => {
     setBusy(true);
     setError(null);
@@ -38,6 +50,48 @@ export function CaseDetail() {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseId]);
+
+  useEffect(() => {
+    let alive = true;
+    const row = body?.case;
+    if (!row) return;
+    if (row.has_image) {
+      api
+        .caseMeasurements(row.case_id)
+        .then((next) => {
+          if (alive) setMeasurements(next);
+        })
+        .catch(() => {
+          /* 测量失败不阻塞接诊，卡片不显示即可 */
+        });
+    }
+    if (row.text.trim()) {
+      api
+        .assistant(row.text)
+        .then((reply) => {
+          if (alive) setGuidelines(reply.citations.slice(0, 3));
+        })
+        .catch(() => {
+          /* 知识库不可用时静默 */
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [body?.case]);
+
+  const runDraft = async () => {
+    if (!body?.case.has_image) return;
+    setDrafting(true);
+    setDraftError(null);
+    try {
+      setDraft(await api.caseDraft(body.case.case_id));
+    } catch (exc) {
+      setDraftError(exc instanceof Error ? exc : new Error(String(exc)));
+    } finally {
+      setDrafting(false);
+    }
+  };
 
   const save = async () => {
     if (!doctor.trim()) {
@@ -157,6 +211,120 @@ export function CaseDetail() {
             )}
           </Card>
 
+          {measurements && (
+            <Card
+              title="影像与测量"
+              description="系统对原片做的质控与 3×3 ROI 测量——页面上所有数值都来自这里。"
+            >
+              <div className="row wrap gap" style={{ marginBottom: 10 }}>
+                <Pill tone={measurements.quality.ok ? "ok" : "warn"}>
+                  {measurements.quality.ok ? "影像可用" : `质量不合格（${measurements.quality.action}）`}
+                </Pill>
+                {!measurements.quality.ok &&
+                  measurements.quality.reasons.map((reason) => (
+                    <span key={reason} className="muted small">
+                      {reason}
+                    </span>
+                  ))}
+                <span className="muted small">{measurements.rois.length} 个 ROI</span>
+              </div>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>ROI</th>
+                    <th>平均 HU</th>
+                    <th>95 分位</th>
+                    <th>最大</th>
+                    <th>高密度面积</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {measurements.rois.map((roi) => (
+                    <tr key={roi.roi} className={roi.p95_hu >= 55 ? "row-hot" : ""}>
+                      <td className="mono">{roi.roi}</td>
+                      <td>{roi.mean_hu.toFixed(1)}</td>
+                      <td>{roi.p95_hu.toFixed(1)}</td>
+                      <td>{roi.max_hu.toFixed(1)}</td>
+                      <td>{roi.high_area_mm2.toFixed(1)} mm²</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="muted small">高亮行是 95 分位 ≥ 55 HU 的区域。这是测量，不是诊断。</p>
+            </Card>
+          )}
+
+          {guidelines.length > 0 && (
+            <Card title="相关指南" description="按病例原文检索到的指南段落，供你写诊断时对照。">
+              <ol className="citations">
+                {guidelines.map((item) => (
+                  <li key={item.id}>
+                    <div className="row gap between">
+                      <strong>{item.title}</strong>
+                      <span className="muted small">{Math.round(item.score * 100)}% 相关</span>
+                    </div>
+                    <p className="small">{item.excerpt}</p>
+                    <span className="muted small">
+                      {item.source}
+                      {item.page ? ` · 第 ${item.page} 页` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </Card>
+          )}
+
+          {row.has_image && (
+            <Card
+              title="AI 复核草稿"
+              description="用同一张原片跑一次 Agent：每一步调了什么工具、得到什么，都可追溯。草稿不替代你的判断。"
+              actions={
+                <Button variant="ghost" onClick={runDraft} loading={drafting}>
+                  {draft ? "重新生成" : "生成草稿"}
+                </Button>
+              }
+            >
+              {draftError && <ErrorBox error={draftError} onRetry={() => void runDraft()} />}
+              {!draft && !drafting && (
+                <p className="muted">还没有草稿。生成后这里会显示工具轨迹和草稿正文。</p>
+              )}
+              {draft && (
+                <>
+                  <div className="row wrap gap">
+                    <Pill tone={statusTone(draft.status)}>{draft.status}</Pill>
+                    {draft.safe_mode && <Pill tone="warn">安全模式</Pill>}
+                    <span className="muted small">{formatMs(draft.latency_ms)}</span>
+                    <span className="muted small mono">会话 {draft.session_id}</span>
+                  </div>
+                  <ol className="timeline">
+                    {draft.trajectory.steps.map((step) => (
+                      <li className="step" key={step.index}>
+                        <span className={step.observation?.ok === false ? "step-dot bad" : "step-dot"}>
+                          {step.index + 1}
+                        </span>
+                        <div className="step-body">
+                          <p>
+                            <span className="mono small">{step.action.tool ?? step.action.action}</span>
+                            {step.observation?.summary ? (
+                              <span className="muted small"> · {step.observation.summary}</span>
+                            ) : null}
+                          </p>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                  {draft.report ? (
+                    <pre className="draft-report">{draft.report}</pre>
+                  ) : (
+                    <p className="muted small">
+                      这次会话没有产出报告（可能被质量闸门或无依据校验拦下）。
+                    </p>
+                  )}
+                </>
+              )}
+            </Card>
+          )}
+
           <div className="split">
             <Card title="你的诊断" description={row.doctor ? `上次由 ${row.doctor} 填写` : "填写后患者凭编号可看到状态变化"}>
               <div className="stack">
@@ -203,6 +371,7 @@ export function CaseDetail() {
                   ["医生", row.doctor || "—"],
                   ["诊断时间", row.assessed_at ? formatTime(row.assessed_at) : "—"],
                   ["影像质量", analysis.quality.ok ? "可用" : `不可用（${analysis.quality.action}）`],
+                  ["AI 草稿会话", row.agent_session_id || "—"],
                 ]}
               />
               {row.doctor_impression && (
