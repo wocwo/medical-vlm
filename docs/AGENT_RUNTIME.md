@@ -160,6 +160,21 @@ with httpx.stream("GET", url) as response:
 
 
 
+
+## 卡住检测
+
+`AgentState.stall` 只是最粗的一条。`_stuck_reasons()` 在每步结束时看最近两步的
+`StepRecord`，命中任一即强制 `finalize`（`status="stalled"`，报告仍走安全模式）：
+
+| 信号 | 判据 | 典型场景 |
+| --- | --- | --- |
+| 无新事实 | `stall >= 2` | 工具一直返回同一份事实 |
+| 原地重复 | 最近两步决策签名相同且都没新事实 | Planner 反复要同一个工具 |
+| 连续失败 | 同一工具最近两步都 `ok=false` | 外部服务挂了，Planner 还在重试 |
+
+trace 里写 `{"event": "stalled", "reasons": [...]}`，报告开头仍然是事实清单——被强制收尾不等于
+有证据下结论。
+
 ## 工具超时
 
 工具在 `ToolRegistry.execute()` 里同步执行，Runtime 传 `timeout_s=settings.agent.tool_timeout_s`
@@ -294,4 +309,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 484 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 486 passed / 2 skipped。

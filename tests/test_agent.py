@@ -417,6 +417,61 @@ def test_runtime_stall_forces_finalize(settings: Settings, synthetic_image: Imag
     assert result.report
 
 
+def test_runtime_detects_repeated_decision(tmp_path: Path, settings: Settings, synthetic_image: Image.Image):
+    """同一决策原地重复（且没有新事实）→ 提前收尾，别等 12 步预算。"""
+
+    class StuckPlanner:
+        def decide(self, state):
+            return Decision(action="tool", tool="imaging.quality", reason="again")
+
+    runtime = AgentRuntime(MockVLM(), None, settings, planner=StuckPlanner())
+    result = runtime.run(
+        synthetic_image, "分析", trace_path=tmp_path / "trace.jsonl"
+    )
+
+    assert result.status == "stalled"
+    assert result.report
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    stalled = [item for item in events if item["event"] == "stalled"]
+    assert stalled
+    reasons = " ".join(stalled[-1]["reasons"])
+    assert "原地重复" in reasons
+    assert "imaging.quality" in reasons
+
+
+def test_runtime_detects_repeated_tool_failure(tmp_path: Path, settings: Settings, synthetic_image: Image.Image):
+    """同一个工具连续失败两次 → 收尾，别把每个失败都当进展。"""
+
+    def broken(ctx, args):
+        raise RuntimeError("tool is down")
+
+    class BrokenPlanner:
+        def decide(self, state):
+            return Decision(action="tool", tool="broken", reason="retry")
+
+    registry = build_default_registry()
+    registry.register(ToolSpec("broken", "always raises", broken))
+    runtime = AgentRuntime(
+        MockVLM(), None, settings, planner=BrokenPlanner(), registry=registry
+    )
+    result = runtime.run(
+        synthetic_image, "分析", trace_path=tmp_path / "trace.jsonl"
+    )
+
+    assert result.status == "stalled"
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    reasons = " ".join(
+        " ".join(item["reasons"]) for item in events if item["event"] == "stalled"
+    )
+    assert "工具 broken 连续失败" in reasons
+
+
 def test_runtime_planner_exception_falls_back(settings: Settings, synthetic_image: Image.Image):
     class BoomPlanner:
         def decide(self, state):

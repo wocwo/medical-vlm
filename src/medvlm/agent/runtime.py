@@ -9,6 +9,7 @@ M1 不做多 Agent、不做反思循环、不做写入型工具——先把“�
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from collections.abc import Callable
@@ -56,6 +57,50 @@ class StepOutcome:
     new_facts: list[str] = field(default_factory=list)
     terminal: bool = False
     requires_confirmation: bool = False
+
+
+_STALL_LIMIT = 2
+_REPEAT_WINDOW = 2
+
+
+def _signature(record: StepRecord) -> str:
+    decision = record.decision or {}
+    return json.dumps(
+        [decision.get("action"), decision.get("tool"), decision.get("arguments") or {}],
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+
+
+def _repeated_decision(state: AgentState) -> str:
+    """最近两步是同一决策且都没产生新事实 → 返回重复的工具/动作名。"""
+
+    steps = state.steps
+    if len(steps) < _REPEAT_WINDOW:
+        return ""
+    recent = steps[-_REPEAT_WINDOW:]
+    if any(step.new_facts for step in recent):
+        return ""
+    if len({_signature(step) for step in recent}) != 1:
+        return ""
+    decision = recent[-1].decision or {}
+    return str(decision.get("tool") or decision.get("action") or "?")
+
+
+def _repeated_failure(state: AgentState) -> str:
+    """同一个工具连续失败 → 返回工具名；换工具或有一次成功就不算。"""
+
+    steps = state.steps
+    if len(steps) < _REPEAT_WINDOW:
+        return ""
+    results = [step.result or {} for step in steps[-_REPEAT_WINDOW:]]
+    tools = {item.get("tool") for item in results}
+    if len(tools) != 1 or None in tools:
+        return ""
+    if any(item.get("ok") for item in results):
+        return ""
+    return str(tools.pop())
 
 
 #: 由 controller 注入：收一个子任务描述，跑完一个子会话，交回结果。
@@ -247,12 +292,13 @@ class AgentRuntime:
             return outcome
 
         state.stall = 0 if outcome.new_facts else state.stall + 1
-        if state.stall >= 2:
-            trace.event("stalled", step=state.step, stall=state.stall)
+        stuck = self._stuck_reasons(state)
+        if stuck:
+            trace.event("stalled", step=state.step, stall=state.stall, reasons=stuck)
             forced = Decision(
                 action="finalize",
                 tool="finalize",
-                reason="连续两步没有新事实，强制收尾",
+                reason=f"{'；'.join(stuck)}，强制收尾",
                 phase=Phase.REPORT,
             )
             result = self._finalize(
@@ -477,6 +523,24 @@ class AgentRuntime:
             latency_ms=round(result.latency_ms, 1),
         )
         return result
+
+    # ------------------------------------------------------------------ stuck
+    def _stuck_reasons(self, state: AgentState) -> list[str]:
+        """会话是否在原地打转；返回非空就强制收尾并记进 trace。
+
+        三类信号：连续无新事实、连续相同决策、同一工具连续失败。
+        """
+
+        reasons: list[str] = []
+        if state.stall >= _STALL_LIMIT:
+            reasons.append(f"连续 {state.stall} 步没有新事实")
+        repeated = _repeated_decision(state)
+        if repeated:
+            reasons.append(f"决策原地重复：{repeated}")
+        failing = _repeated_failure(state)
+        if failing:
+            reasons.append(f"工具 {failing} 连续失败")
+        return reasons
 
     # ------------------------------------------------------------------ 收尾
     def _finalize(
