@@ -162,6 +162,20 @@ with httpx.stream("GET", url) as response:
 
 
 
+
+## 黄金轨迹
+
+`tests/test_agent_golden.py` 是 M1 的合同测试：把四条已知轨迹写成断言，而不是只测“能跑完”。
+
+| 用例 | 期望轨迹 |
+| --- | --- |
+| 规则链 | `imaging.quality → imaging.measure → safety.red_flags → finalize` |
+| 一个工具失败 | `flaky(false) → quality → measure → finalize`，仍 `completed` |
+| 空图 | `imaging.quality` 之后直接 `refused`，没有模型调用 |
+| 委托 | 父 `delegate → finalize`；子 `measure → finalize`，`parent_session` 指回父会话 |
+
+改断言前先解释“为什么轨迹应该变”——这比覆盖率更能防止 Agent 悄悄退化成直线流水线。
+
 ## 单一轨迹
 
 事件会话里**不写** `trace.jsonl`：`sessions/{id}/events/*.json` 是唯一事实来源，`trace.jsonl`
@@ -318,4 +332,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 487 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 491 passed / 2 skipped。
