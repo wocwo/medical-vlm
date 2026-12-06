@@ -11,18 +11,27 @@ interface RoleContextValue {
 }
 
 const RoleContext = createContext<RoleContextValue>({
-  role: "doctor",
+  role: "patient",
   setRole: () => undefined,
 });
 
 export function RoleProvider({ children }: { children: React.ReactNode }) {
   const [role, setRole] = useState<Role>(() => {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    return saved === "patient" ? "patient" : "doctor";
+    // 患者是入口：新开页面默认进患者端，医生显式切换后只在本次标签页内记住。
+    try {
+      const saved = window.sessionStorage.getItem(STORAGE_KEY);
+      return saved === "doctor" ? "doctor" : "patient";
+    } catch {
+      return "patient";
+    }
   });
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, role);
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, role);
+    } catch {
+      // 隐私模式下 sessionStorage 可能不可写，忽略即可。
+    }
     document.documentElement.dataset.role = role;
   }, [role]);
 
