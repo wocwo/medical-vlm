@@ -461,7 +461,12 @@ class AgentRuntime:
             )
         else:
             state.tool_counts[name] = count + 1
-            result = self.registry.execute(name, decision.arguments, state.ctx)
+            result = self.registry.execute(
+                name,
+                decision.arguments,
+                state.ctx,
+                timeout_s=self.settings.agent.tool_timeout_s,
+            )
         trace.event(
             "tool_result",
             step=state.step,

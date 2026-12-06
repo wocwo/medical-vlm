@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,6 +16,27 @@ from medvlm.agent.state import AgentContext
 from medvlm.agent.types import ToolResult
 
 Handler = Callable[[AgentContext, dict[str, Any]], ToolResult]
+
+# 工具是同步函数，超时后无法真正 kill；这里只负责“不再等它”，
+# 让会话继续走预算/收尾，后台线程跑到结束自然回收。
+_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="medvlm-tool")
+
+
+class _ToolTimeout(RuntimeError):
+    pass
+
+
+def _run_with_timeout(
+    handler: Handler, ctx: AgentContext, arguments: dict[str, Any], timeout_s: float
+) -> ToolResult:
+    future = _EXECUTOR.submit(handler, ctx, arguments)
+    # 用 wait 判断“是否跑完”，而不是靠 TimeoutError 类型：工具自己也可能抛
+    # TimeoutError（Python 3.11 起它就是 concurrent.futures 的超时类）。
+    done, _ = wait([future], timeout=timeout_s)
+    if not done:
+        future.cancel()
+        raise _ToolTimeout(f"{timeout_s:.1f}s")
+    return future.result()
 
 
 @dataclass(frozen=True)
@@ -66,7 +88,20 @@ class ToolRegistry:
     def get(self, name: str) -> ToolSpec | None:
         return self._specs.get(name)
 
-    def execute(self, name: str, arguments: dict[str, Any] | None, ctx: AgentContext) -> ToolResult:
+    def execute(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None,
+        ctx: AgentContext,
+        *,
+        timeout_s: float | None = None,
+    ) -> ToolResult:
+        """执行工具；``timeout_s`` 到了就停止等待并返回 ``tool_timeout``。
+
+        工具是只读同步函数，无法强杀：超时只是让会话不再被这一步拖住，
+        后台线程会自己跑完。最终的兜底仍是 Runtime 的总墙钟预算。
+        """
+
         started = time.perf_counter()
         spec = self.get(name)
         if spec is None:
@@ -88,7 +123,18 @@ class ToolRegistry:
                 latency_ms=(time.perf_counter() - started) * 1000,
             )
         try:
-            result = spec.handler(ctx, arguments)
+            if timeout_s is None:
+                result = spec.handler(ctx, arguments)
+            else:
+                result = _run_with_timeout(spec.handler, ctx, arguments, timeout_s)
+        except _ToolTimeout as exc:
+            return ToolResult(
+                tool=name,
+                ok=False,
+                summary=f"工具 {name} 超时（{exc}），已放弃等待",
+                error="tool_timeout",
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
         except Exception as exc:  # noqa: BLE001 - 工具失败不能拖垮整个 Agent
             return ToolResult(
                 tool=name,

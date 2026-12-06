@@ -166,6 +166,8 @@ class AgentSettings:
     max_tool_calls: int = 16
     max_per_tool: int = 3
     max_wall_time_s: float = 180.0
+    # 单个工具的墙钟上限；超时返回 tool_timeout，而不是让一步卡死整个会话
+    tool_timeout_s: float = 20.0
     # 报告比普通问答长；2B 模型在 128 token 下常被截断
     report_max_tokens: int = 256
     # LLM Planner 的 JSON 决策通常比报告短
@@ -185,6 +187,8 @@ class AgentSettings:
             raise ValueError("agent.max_per_tool 必须为正数")
         if self.max_wall_time_s <= 0:
             raise ValueError("agent.max_wall_time_s 必须为正数")
+        if self.tool_timeout_s <= 0:
+            raise ValueError("agent.tool_timeout_s 必须为正数")
         if self.report_max_tokens <= 0:
             raise ValueError("agent.report_max_tokens 必须为正数")
         if self.planner_max_tokens <= 0:

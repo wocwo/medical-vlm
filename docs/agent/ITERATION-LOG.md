@@ -2430,3 +2430,46 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 - P3-b：给工具执行加超时/取消（`registry.execute` 目前同步，只能靠墙钟预算兜底）；
 - P3-c：stuck 检测从单一 `stall>=2` 扩展到重复工具/无新事实/原地打转；
 - 简历口径（392 → 480，补 SSE / 事件流 / 委托 / 复核回灌）。
+
+## 44. 2026-12-06 / 0.23.0 / 工具超时：一步卡住不再拖死整个会话
+
+### 背景
+
+`registry.execute()` 一直同步调用 handler：如果某个工具（坏图片、慢检索、外部服务）卡住，
+唯一退出机制是 180s 总墙钟——到那时用户已经等了三个模型调用。P3 的第一条就是给单步加墙钟。
+
+### 尝试
+
+- `AgentSettings.tool_timeout_s: float = 20.0`，校验必须为正；
+- `ToolRegistry.execute(..., timeout_s=None)`：默认行为不变（单测/CLI 显式调用不受影响），
+  Runtime 传入设置值；
+- 超时用线程池 + `concurrent.futures.wait([future], timeout)` 判断，而不是捕获 `TimeoutError`——
+  Python 3.11 起 `TimeoutError` 就是 `concurrent.futures.TimeoutError`，工具自己抛的
+  “上游 HTTP 超时”会被误判成我们的墙钟超时（这个 bug 被 `test_runtime_recovers_from_tool_exception`
+  的 `TimeoutError("simulated timeout")` 抓到）；
+- `finalize` 不套上限：那一步就是模型生成，CPU 上 30s 是正常值。
+
+### 结果
+
+- 新增 4 条测试：慢工具超时、超时后抛异常仍是 `tool_exception`、工具自抛 `TimeoutError` 不被吞、
+  Runtime 端到端 `settings.agent.tool_timeout_s=0.05` 下仍 `completed` 且 `measure` 事实存在；
+- 全量 **484 passed, 2 skipped**；`ruff check src tests scripts` 通过；
+- 真机：无行为变化（规则链每步 < 15ms），阈值只在异常路径生效。
+
+### 取舍
+
+- **不能强杀**：Python 线程没有取消语义，超时后线程会跑完；文件写的是“不再等待”，不是
+  “已终止”，避免审计里说谎；
+- **不套 finalize**：把生成也限时会让 2B/CPU 模式直接失败，而它本来就是整条链最慢的一步；
+- **默认 20s 而不是 5s**：重排检索首次加载模型要几秒，阈值太紧会把正常冷启动判成超时。
+
+### 面试一句
+
+> 我给工具加了墙钟上限，但诚实地区分了“不再等它”和“杀掉它”：Python 同步工具杀不掉，
+> 所以超时只保证会话继续走、审计里留下 `tool_timeout`，兜底仍是总预算。
+
+### 下一步
+
+- P3-c：stuck 检测（重复工具、无新事实、原地打转）从单一 `stall>=2` 扩开；
+- P3-d：事件流与 `trace.jsonl` 双写收敛；
+- P3-e：golden trajectory 回归。

@@ -201,6 +201,46 @@ def test_registry_wraps_handler_exception():
     assert "kaboom" in result.summary
 
 
+def test_registry_times_out_without_blocking_the_session():
+    import time
+
+    def slow(ctx, args):
+        time.sleep(0.4)
+        return ToolResult("slow", True, "done")
+
+    registry = ToolRegistry([ToolSpec("slow", "d", slow)])
+    started = time.perf_counter()
+    result = registry.execute("slow", {}, make_ctx(Settings(), blank_image()), timeout_s=0.05)
+    elapsed = time.perf_counter() - started
+
+    assert result.ok is False
+    assert result.error == "tool_timeout"
+    assert "超时" in result.summary
+    assert elapsed < 0.35  # 不等慢工具跑完
+
+
+def test_registry_timeout_still_reports_handler_exceptions():
+    def boom(ctx, args):
+        raise RuntimeError("kaboom")
+
+    registry = ToolRegistry([ToolSpec("boom", "d", boom)])
+    result = registry.execute("boom", {}, make_ctx(Settings(), blank_image()), timeout_s=5.0)
+    assert result.error == "tool_exception"
+    assert "kaboom" in result.summary
+
+
+def test_registry_timeout_does_not_swallow_a_tools_own_timeout_error():
+    def own_timeout(ctx, args):
+        raise TimeoutError("upstream HTTP timeout")
+
+    registry = ToolRegistry([ToolSpec("slow_api", "d", own_timeout)])
+    result = registry.execute(
+        "slow_api", {}, make_ctx(Settings(), blank_image()), timeout_s=5.0
+    )
+    assert result.error == "tool_exception"
+    assert "upstream HTTP timeout" in result.summary
+
+
 def test_registry_register_rejects_duplicate_name():
     registry = ToolRegistry([ToolSpec("x", "d", lambda ctx, args: ToolResult("x", True, "ok"))])
     with pytest.raises(ValueError):
@@ -422,6 +462,33 @@ def test_runtime_recovers_from_tool_exception(
     assert result.steps[0].result["error"] == "tool_exception"
     assert "measure" in {fact.key for fact in result.facts}
     assert "建议" in result.report
+
+
+def test_runtime_uses_tool_timeout_from_settings(
+    settings: Settings, synthetic_image: Image.Image, tmp_path: Path
+):
+    """一个卡住的工具不会拖死会话：记成 tool_timeout，然后继续收尾。"""
+
+    import time
+
+    def slow(ctx, args):
+        time.sleep(0.4)
+        return ToolResult("slow", True, "late")
+
+    settings.agent.tool_timeout_s = 0.05
+    registry = build_default_registry()
+    registry.register(ToolSpec("slow", "sleeps", slow))
+    script = parse_script("slow,imaging.quality,imaging.measure,finalize")
+    runtime = AgentRuntime(
+        MockVLM(), None, settings, planner=ScriptedPlanner(script), registry=registry
+    )
+    result = runtime.run(
+        synthetic_image, "这张 CT 有没有出血？", trace_path=tmp_path / "trace.jsonl"
+    )
+
+    assert result.status == "completed"
+    assert result.steps[0].result["error"] == "tool_timeout"
+    assert "measure" in {fact.key for fact in result.facts}
 
 
 def test_build_prompt_lists_only_top_three_rois(settings: Settings, synthetic_image: Image.Image):

@@ -159,6 +159,21 @@ with httpx.stream("GET", url) as response:
 ```
 
 
+
+## 工具超时
+
+工具在 `ToolRegistry.execute()` 里同步执行，Runtime 传 `timeout_s=settings.agent.tool_timeout_s`
+（默认 20s）。到期返回：
+
+```json
+{"tool": "imaging.measure", "ok": false, "error": "tool_timeout",
+ "summary": "工具 imaging.measure 超时（20.0s），已放弃等待"}
+```
+
+实现用线程池 + `concurrent.futures.wait`（不是靠 `TimeoutError` 类型判断——工具自己也可能抛
+`TimeoutError`）。**同步工具无法强杀**：超时只是让会话不再等待，后台线程会自己跑完；真正的兜底
+仍是 180s 总墙钟。`finalize` 不套这个上限，因为那一步就是模型生成，慢是正常的。
+
 ## 复核拒绝的回灌
 
 `AgentController.reject()` 不再把会话直接判死，而是把“人工否决”写成两条事件：
@@ -279,4 +294,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 480 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 484 passed / 2 skipped。
