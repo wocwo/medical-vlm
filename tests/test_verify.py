@@ -16,6 +16,7 @@ from medvlm.verify import (
     check_numeric,
     check_recommendation,
     check_red_flags,
+    check_report_hygiene,
     check_structure,
     extract_numeric_claims,
     verify_report,
@@ -191,7 +192,7 @@ def test_verify_report_aggregates_blocking_failures(settings: Settings):
 
 
 def test_safe_report_lists_only_measured_facts():
-    text = build_safe_report(HIGH_FACTS, "数值无依据")
+    text = build_safe_report(HIGH_FACTS, "claim_grounding: 低密度描述却称高密度或出血")
     assert "仅列出可测量事实" in text
     assert "r1c1" in text
     assert "无法判断" in text
@@ -199,6 +200,10 @@ def test_safe_report_lists_only_measured_facts():
     # 不能出现会被判为“阳性所见/无依据数值”的字样
     assert "高密度" not in text
     assert "60HU" not in text
+    # 校验器日志属于审计信息，不能回显到正文
+    assert "自动校验未通过" not in text
+    assert "claim_grounding" not in text
+    assert check_report_hygiene(text).status == "pass"
 
 
 def test_grounding_block_mentions_tool_source():
@@ -249,3 +254,40 @@ def test_modality_conflict_is_blocking():
     assert check_modality(prompt, "MRI").status == "pass"
     assert check_modality("请描述这张图像", "CT").status == "skip"
     assert check_modality("CT 与 MRI 哪个更敏感？", "CT").status == "skip"
+
+
+def test_report_hygiene_blocks_leaked_repair_commentary():
+    leaked = "### 影像所见\n- 正常。\n### 鉴别诊断\n- 测量提示存在高密度区，与“未见”的表述不一致，请复核。\n### 建议\n- 复查。"
+    result = check_report_hygiene(leaked)
+    assert result.status == "fail"
+    assert result.severity == "S2"
+    assert any("复核" in detail for detail in result.details)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "### 影像所见\n- 正常。\n### 鉴别诊断\n- 未见异常。\n### 建议\n- 由执业医师复核。",
+        "### 影像所见\n- 测量提示存在高密度区，其性质需结合临床与影像综合判断。\n### 建议\n- 必要时就医。",
+        "",
+    ],
+)
+def test_report_hygiene_passes_clean_reports(text: str):
+    assert check_report_hygiene(text).status == "pass"
+
+
+def test_verify_report_blocks_hygiene_leak(settings: Settings):
+    report = (
+        "### 影像所见\n- 正常。\n"
+        "### 鉴别诊断\n- 与“未见”的表述不一致，请复核。\n"
+        "### 建议\n- 由执业医师复核。\n\n本内容未经执业医师审核。"
+    )
+    result = verify_report(
+        report,
+        facts=LOW_FACTS,
+        retrieved_count=0,
+        prompt="分析影像",
+        settings=settings,
+    )
+    assert result.passed is False
+    assert "report_hygiene" in {check.name for check in result.blocking}

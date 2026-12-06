@@ -43,7 +43,10 @@ def test_unsupported_finding_is_downgraded(settings: Settings):
 def test_negated_finding_against_positive_facts_is_downgraded(settings: Settings):
     outcome = _repair("### 影像所见\n- 未见出血。\n### 鉴别诊断\n- 无。\n### 建议\n- 复查。", HIGH_FACTS, settings)
     assert "未见出血" not in outcome.text
-    assert "与“未见”的表述不一致" in outcome.text
+    # 替换句必须是报告内容，而不是“与‘未见’的表述不一致，请复核”这种审查意见。
+    assert "测量提示存在高密度区" in outcome.text
+    assert "请复核" not in outcome.text
+    assert "表述不一致" not in outcome.text
 
 
 def test_certainty_is_softened(settings: Settings):
@@ -69,6 +72,18 @@ def test_missing_sections_are_appended(settings: Settings):
     assert "### 鉴别诊断" in outcome.text
     assert "### 建议" in outcome.text
     assert any(repair.action == "append" for repair in outcome.repairs)
+
+
+def test_leaked_verifier_log_is_deleted(settings: Settings):
+    text = (
+        "### 影像所见\n- 正常。\n"
+        "### 无法判断\n- 自动校验未通过：modality: 题干称 MRI，实际检查为 CT。\n"
+        "### 建议\n- 复查。"
+    )
+    outcome = _repair(text, LOW_FACTS, settings)
+    assert "自动校验未通过" not in outcome.text
+    assert "modality:" not in outcome.text
+    assert any(repair.check == "report_hygiene" for repair in outcome.repairs)
 
 
 def test_repair_then_verify_passes(settings: Settings):

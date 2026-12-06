@@ -2,7 +2,7 @@
 PY ?= python
 PORT ?= 8080
 
-.PHONY: help install install-vl install-all test lint fmt index serve demo ui eval deid docker clean
+.PHONY: help install install-vl install-all test lint fmt index serve demo ui eval replay deid docker clean
 
 help:
 	@echo "install      安装核心依赖 + 开发工具（无需 GPU）"
@@ -13,6 +13,7 @@ help:
 	@echo "serve        以 mock 后端启动 HTTP 服务（:$(PORT)）"
 	@echo "demo         对内置合成影像跑一次 CLI 诊断"
 	@echo "eval         在示例评估集上跑基准"
+	@echo "replay       离线回放 reports 里的草稿（repair→verify，不加载模型）"
 	@echo "clean        清理缓存与生成物"
 
 install:
@@ -28,7 +29,7 @@ test:
 	$(PY) -m pytest
 
 lint:
-	$(PY) -m ruff check src tests
+	$(PY) -m ruff check src tests scripts
 
 fmt:
 	$(PY) -m ruff format src tests
@@ -44,6 +45,9 @@ demo:
 
 ui:
 	$(PY) -m medvlm ui --mock --port $(PORT)
+
+replay:
+	$(PY) scripts/replay_batch.py --batch reports/review-batch-20
 
 eval:
 	$(PY) -m medvlm evaluate --mock --dataset data/eval/sample_eval.jsonl

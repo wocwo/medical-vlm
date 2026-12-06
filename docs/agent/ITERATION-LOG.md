@@ -2039,3 +2039,80 @@ adapter 对 8 个异常参考全部输出正常模板，只是每次句式略有
 - 2 人 dry run，修文案/计时/浏览器兼容；
 - 正式 3–5 人 pilot，收 SUS、单例耗时、关键错误发现率；
 - 根据结果决定是否加权限/电子签名/审核分配，而不是先堆功能。
+
+---
+
+## 37. 2026-12-06 / 0.16.1 / 报告卫生：校验器不再把过程语言写进正文
+
+### 背景
+
+0.10.0 的 20 例批量复核里，抽读说“至少 3 份异常草稿自相矛盾”。逐份打开看，问题
+不在模型，在自己的修复模板：`src/medvlm/repair.py:41` 的 `REPLACEMENT_CONTRADICTION`
+写的是“测量提示存在高密度区，与‘未见’的表述不一致，请复核。”——一句**对报告的
+审查意见**，被当成报告正文塞进了 `### 鉴别诊断`（`syn-abn-003`、`syn-abn-007`）。
+
+第二类泄漏在安全兜底里：`build_safe_report()` 把 `verification.reason` 原样写进
+`### 无法判断`，于是报告里出现 `modality: 题干称 MRI，实际检查为 CT`、
+`claim_grounding: 低密度/低 HU 描述却称高密度或出血` 这种**检查器变量名**。
+20 份里有 2 份（`adv-modality-mismatch`、`syn-abn-005`）是这样。
+
+共同点：**Verifier/Repair 的反馈被当成了患者侧内容**。审计信息应该进
+`repairs` / `verification.checks` / `trace.jsonl`，正文只写给医生看的话。
+
+### 尝试
+
+1. `src/medvlm/verify.py`：新增 `META_LEAK_PATTERNS`（`表述不一致` / `请复核` /
+   `校验未通过|失败|不通过` / `自动修复|降级|校验`）与 `check_report_hygiene()`，
+   严重度 S2，接入 `verify_report()` 的检查列表。
+2. `src/medvlm/repair.py`：`_repair_line()` 新增第 0 步，命中卫生规则就整行删除，
+   审计记 `Repair("report_hygiene", "delete", …)`；即“先删过程语言，再谈别的修复”。
+3. `repair.py:41`：替换句改成中性事实句
+   `测量提示存在高密度区，其性质需结合临床与影像综合判断。`
+   只陈述可测量事实，不评价“表述是否一致”，也不写“请复核”。
+4. `build_safe_report()`：不再回显 `reasons`，改为
+   “本次输出未能通过自动复核，仅保留可测量事实，不提供诊断性结论。”；
+   `reasons` 参数保留但 `del` 掉，原因通过 `verification.reason` 与复核台查看。
+5. 测试：`tests/test_verify.py` 新增 `test_report_hygiene_blocks_leaked_repair_commentary`、
+   `test_report_hygiene_passes_clean_reports`（3 个参数化）、
+   `test_verify_report_blocks_hygiene_leak`；`tests/test_repair.py` 新增
+   `test_leaked_verifier_log_is_deleted`；`test_safe_report_lists_only_measured_facts`
+   增加“不回显 `自动校验未通过` / `claim_grounding`”断言。
+
+### 结果
+
+- 全量 **454 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 回放固化成 `scripts/replay_batch.py`（`python scripts/replay_batch.py --batch
+  reports/review-batch-20`，泄漏或阻断时 exit 1），3 条测试覆盖 ROI 事实解析、
+  泄漏行修复、干净报告不误伤。
+- 用 `reports/review-batch-20/` 里 20 份真实草稿离线回放 `repair → verify`
+  （prompt 置空，只验证文本层规则）：修前 4/20 命中泄漏（2 份“表述不一致/请复核”、
+  2 份校验器日志）；修后 **0/20 命中 `check_report_hygiene`，20 份全部通过
+  `verify_report`**。
+- 新跑出来的草稿不会再出现“请复核”，安全兜底报告不再出现 `modality:` /
+  `claim_grounding:` 这类内部检查名。
+
+### 取舍
+
+- **S2 阻断 + repair 先删行，而不是只告警**：泄漏句会被医生当结论读，必须拦；
+  但先让 repair 删掉整行把草稿救回来，救不回来才降级 safe report。
+- **safe report 不回显原因**：用可读性换透明度。原因没丢——`verification.checks`、
+  `review.json`、`/pilot` 详情里都有；报告正文不该出现变量名。
+- **不做“原因→临床语言”映射表**：20 例里只有 4 类原因，映射表会长成第二套模板，
+  维护成本高于收益；通用句 + 结构化审计更稳。
+- **不动 CHANGELOG**：它在 0.11.0 就停了，还是 GBK 编码；这一版只更新
+  ITERATION-LOG 与 README 计数，避免制造半新半旧的变更记录。
+
+### 面试一句
+
+> 0.10.0 那批“自相矛盾”的草稿不是模型编的，是我的修复模板把“请复核”写进了
+> 鉴别诊断——我把审查意见当成了报告内容。修法是把卫生检查做成一条 S2 规则，
+> 让 repair 先删过程语言、verify 兜底阻断，再用 20 份真实草稿离线回放，把命中
+> 从 4/20 降到 0/20。
+
+### 下一步
+
+- ~~把这次的一次性回放固化成 `scripts/replay_batch.py`~~（已完成，见「结果」）；下一步把
+  `replay_batch.py` 接进 Makefile/CI，每次改 verify/repair 都跑一遍真实草稿；
+- 跨段矛盾（同一份报告里“低密度”与“高密度”并存）仍未解决，是下一个候选；
+- 复核台可以显示“为什么降级”（从 `verification.checks` 渲染），补上正文里
+  被删掉的那层信息。

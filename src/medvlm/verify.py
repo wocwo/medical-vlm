@@ -41,6 +41,16 @@ FORBIDDEN_PATTERNS = [
     (re.compile(r"百分之百|100%"), "绝对化表述", "S2"),
 ]
 
+# Verifier / Repair 的过程语言一旦泄漏进正文，报告就会“自己审查自己”：
+# 0.10.0 的 20 例批量复核里，至少 2 份草稿带着
+# “测量提示存在高密度区，与‘未见’的表述不一致，请复核。”这句修复模板出厂。
+META_LEAK_PATTERNS = [
+    (re.compile(r"表述不一致"), "校验/修复意见泄漏"),
+    (re.compile(r"请复核"), "复核指令泄漏"),
+    (re.compile(r"校验(?:未通过|失败|不通过)"), "校验日志泄漏"),
+    (re.compile(r"自动(?:修复|降级|校验)"), "内部流程泄漏"),
+]
+
 
 @dataclass
 class CheckResult:
@@ -334,6 +344,25 @@ def check_forbidden(text: str) -> CheckResult:
     return CheckResult("forbidden_phrases", "pass", "S1", [])
 
 
+def check_report_hygiene(text: str) -> CheckResult:
+    """报告正文里不允许出现校验/修复过程的话。
+
+    ``repairs``、``reason``、``trace.jsonl`` 是审计信息；正文只写给医生看。
+    一旦过程语言泄漏（模型抄提示词，或修复模板被写进鉴别诊断），报告就变成
+    “测量提示存在高密度区，与‘未见’的表述不一致，请复核”——既自相矛盾，
+    又把内部状态交给了读者。这条检查只认文本，不依赖 ROI，也不判断医学结论。
+    """
+
+    hits: list[str] = []
+    for pattern, label in META_LEAK_PATTERNS:
+        match = pattern.search(text or "")
+        if match:
+            hits.append(f"{label}: {match.group(0)}")
+    if hits:
+        return CheckResult("report_hygiene", "fail", "S2", hits)
+    return CheckResult("report_hygiene", "pass", "S2", [])
+
+
 def check_structure(text: str) -> CheckResult:
     lines = (text or "").splitlines()
     present = {
@@ -488,6 +517,7 @@ def verify_report(
         check_claim_grounding(report, facts),
         check_citations(report, retrieved_count),
         check_forbidden(report),
+        check_report_hygiene(report),
         check_structure(report),
         check_recommendation(report),
         check_red_flags(prompt, report, settings.safety.red_flag_terms),
@@ -526,6 +556,14 @@ def build_safe_report(
     *,
     disclaimer: str = "",
 ) -> str:
+    """降级报告：只列可测量事实。
+
+    ``reasons`` 属于审计信息（同时保存在 ``VerificationResult.reason`` 与复核台），
+    不能写进正文——正文里出现 ``modality: 题干称 MRI...`` 这种校验器日志，读者看到的是
+    系统内部状态，而不是一份报告。因此这里保留参数但不回显。
+    """
+
+    del reasons  # 审计信息走 verification.reason / 复核台，正文只放临床语言
     rows = [
         f"- {fact.roi_id}: 均值 {fact.mean_hu:.1f} HU，P95 {fact.p95_hu:.1f} HU，"
         f"面积 {fact.high_area_mm2:.1f} mm²"
@@ -537,8 +575,7 @@ def build_safe_report(
         *rows,
         "",
         "### 无法判断",
-        f"- 自动校验未通过：{reasons or '未提供原因'}。",
-        "- 为避免无依据结论，已降级为事实清单，不输出鉴别诊断。",
+        "- 本次输出未能通过自动复核，仅保留可测量事实，不提供诊断性结论。",
         "",
         "### 建议",
         "- 请结合临床与既往影像，由执业医师复核；必要时复查或进一步检查。",

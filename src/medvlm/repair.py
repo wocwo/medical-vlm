@@ -24,6 +24,7 @@ from medvlm.verify import (
     check_findings,
     check_forbidden,
     check_numeric,
+    check_report_hygiene,
     extract_numeric_claims,
     is_section_header,
 )
@@ -38,7 +39,10 @@ TRAILING_PUNCT_RE = re.compile(r"[，,；;：:、\s]+$")
 TRUNCATED_TAIL_RE = re.compile(r"(?:为|是|的|约|和|与|及|或|：)$")
 
 REPLACEMENT_FINDING = "未获得支持该所见的测量证据，无法判断。"
-REPLACEMENT_CONTRADICTION = "测量提示存在高密度区，与“未见”的表述不一致，请复核。"
+# 替换句只能是“报告内容”，不能是“对报告的审查意见”：
+# 写进正文的“请复核/表述不一致”会让报告自相矛盾（0.10.0 的 11 份草稿里至少 2 份中招），
+# 审查意见应留在 repairs 审计里，而不是交给读者。
+REPLACEMENT_CONTRADICTION = "测量提示存在高密度区，其性质需结合临床与影像综合判断。"
 REPLACEMENT_CERTAINTY = "现有证据不足以作出确定性结论，需结合临床判断。"
 REPLACEMENT_ADVICE = "请遵医嘱，必要时就医。"
 REPLACEMENT_REASSURANCE = "未见明确异常，但仍需结合临床与测量结果判断。"
@@ -156,6 +160,14 @@ def _repair_line(
         return line, []
 
     repairs: list[Repair] = []
+
+    # 0) 校验/修复过程语言不是报告内容：整行删掉（历史草稿与模型抄提示词都会命中）
+    hygiene = check_report_hygiene(body)
+    if hygiene.status == "fail":
+        return (
+            None,
+            [Repair("report_hygiene", "delete", body, "", "正文不得包含校验/修复过程语言")],
+        )
 
     # 1) 禁语：剂量/替代就医直接删；确诊/假安慰降级
     forbidden = check_forbidden(body)
