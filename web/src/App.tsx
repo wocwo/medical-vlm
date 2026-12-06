@@ -9,6 +9,8 @@ import { Agent } from "./pages/Agent";
 import { Reviews } from "./pages/Reviews";
 import { ReviewDetail } from "./pages/ReviewDetail";
 import { Patient } from "./pages/Patient";
+import { Cases } from "./pages/Cases";
+import { CaseDetail } from "./pages/CaseDetail";
 
 function DoctorOnly({ children }: { children: React.ReactNode }) {
   const { role } = useRole();
@@ -28,6 +30,22 @@ export default function App() {
               element={
                 <DoctorOnly>
                   <Overview />
+                </DoctorOnly>
+              }
+            />
+            <Route
+              path="cases"
+              element={
+                <DoctorOnly>
+                  <Cases />
+                </DoctorOnly>
+              }
+            />
+            <Route
+              path="cases/:caseId"
+              element={
+                <DoctorOnly>
+                  <CaseDetail />
                 </DoctorOnly>
               }
             />

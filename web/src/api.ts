@@ -204,6 +204,50 @@ export interface PatientExplanation {
   disclaimer: string;
 }
 
+export interface Impression {
+  label: string;
+  confidence: string;
+  basis: string[];
+}
+
+export interface IntakeAnalysis {
+  severity: "ok" | "attention" | "urgent";
+  summary: string;
+  impressions: Impression[];
+  findings: string[];
+  technical: string[];
+  next_steps: string[];
+  red_flags: string[];
+  quality: { ok: boolean; action: string; reasons: string[] };
+  not_diagnosis: boolean;
+  disclaimer?: string;
+}
+
+export interface CaseRow {
+  case_id: string;
+  created_at: string;
+  text: string;
+  severity: "ok" | "attention" | "urgent";
+  summary: string;
+  impressions: Impression[];
+  findings: string[];
+  technical: string[];
+  next_steps: string[];
+  red_flags: string[];
+  quality: { ok: boolean; action: string; reasons: string[] };
+  has_image: boolean;
+  status: "new" | "assessed" | "closed";
+  doctor: string;
+  doctor_note: string;
+  doctor_impression: string;
+  assessed_at: string;
+}
+
+export interface CaseDetail {
+  case: CaseRow;
+  analysis: IntakeAnalysis;
+}
+
 export interface ReviewRow {
   review_id: string;
   case_id: string;
@@ -324,4 +368,35 @@ export const api = {
     form.append("text", payload.text);
     return request<PatientExplanation>("/clinic/patient/explain", { method: "POST", body: form });
   },
+
+  submitCase: (payload: { file?: File | null; text: string }) => {
+    const form = new FormData();
+    if (payload.file) form.append("file", payload.file);
+    form.append("text", payload.text);
+    return request<CaseDetail & { disclaimer: string }>("/clinic/patient/cases", {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  patientCase: (caseId: string) =>
+    request<CaseDetail>(`/clinic/patient/cases/${encodeURIComponent(caseId)}`),
+
+  cases: (status?: string) =>
+    request<{ cases: CaseRow[]; stats: Record<string, number>; statuses: string[] }>(
+      status ? `/api/cases?status=${encodeURIComponent(status)}` : "/api/cases",
+    ),
+
+  caseDetail: (caseId: string) => request<CaseDetail>(`/api/cases/${encodeURIComponent(caseId)}`),
+
+  assessCase: (
+    caseId: string,
+    payload: { doctor: string; note: string; impression: string; status?: string },
+  ) =>
+    request<{ case: CaseRow }>(
+      `/api/cases/${encodeURIComponent(caseId)}/assessment`,
+      jsonBody(payload),
+    ),
+
+  caseImageUrl: (caseId: string) => `/api/cases/${encodeURIComponent(caseId)}/image`,
 };

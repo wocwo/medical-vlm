@@ -1,12 +1,18 @@
 import { useState } from "react";
-import { api, type PatientExplanation } from "../api";
+import { api, type CaseDetail } from "../api";
 import { Button, Card, ErrorBox, Pill, Spinner } from "../components/ui";
 import { PageHeader } from "../app/Layout";
 
 const SEVERITY = {
-  urgent: { tone: "bad" as const, title: "需要马上就医", hint: "请不要等线上说明，先处理症状。" },
-  attention: { tone: "warn" as const, title: "建议尽快找医生看", hint: "带上原片和这份说明去门诊。" },
+  urgent: { tone: "bad" as const, title: "需要马上就医", hint: "请先处理症状，不要等线上回复。" },
+  attention: { tone: "warn" as const, title: "建议尽快找医生看", hint: "带上原片和下面的编号去门诊。" },
   ok: { tone: "ok" as const, title: "暂时没有看到需要紧急处理的信息", hint: "仍要按医生安排复诊。" },
+};
+
+const CONFIDENCE_TONE: Record<string, "ok" | "warn" | "bad" | "info"> = {
+  高: "bad",
+  中: "warn",
+  低: "info",
 };
 
 export function Patient() {
@@ -14,7 +20,8 @@ export function Patient() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const [result, setResult] = useState<PatientExplanation | null>(null);
+  const [result, setResult] = useState<CaseDetail | null>(null);
+  const [lookup, setLookup] = useState("");
 
   const submit = async () => {
     if (!file && !text.trim()) {
@@ -24,7 +31,7 @@ export function Patient() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await api.explainForPatient({ file, text }));
+      setResult(await api.submitCase({ file, text }));
     } catch (exc) {
       setError(exc instanceof Error ? exc : new Error(String(exc)));
     } finally {
@@ -32,76 +39,149 @@ export function Patient() {
     }
   };
 
-  const banner = result ? SEVERITY[result.severity] : null;
+  const openExisting = async () => {
+    const caseId = lookup.trim();
+    if (!caseId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api.patientCase(caseId));
+    } catch (exc) {
+      setError(exc instanceof Error ? exc : new Error(String(exc)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const caseRow = result?.case ?? null;
+  const analysis = result?.analysis ?? null;
+  const banner = caseRow ? SEVERITY[caseRow.severity] : null;
 
   return (
     <div className="stack">
       <PageHeader
-        title="看懂您的影像和症状"
-        description="上传检查影像，或用一句话描述不适。系统会告诉您片子能不能用、看到了什么、下一步该找谁——但不会给您下诊断。"
+        title="输入症状或上传影像，先看一份分析"
+        description="系统会给出：可能的几个方向、每个方向的依据、下一步怎么做，以及一个病例编号——医生凭编号能直接调出这次记录和原片。"
       />
 
       <div className="split patient-split">
-        <Card title="开始" description="影像可选；只描述症状也可以。">
-          <div className="stack">
-            <label className="dropzone patient-drop">
+        <div className="stack">
+          <Card title="开始" description="影像可选；只描述症状也可以。">
+            <div className="stack">
+              <label className="dropzone patient-drop">
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                />
+                <strong>{file ? file.name : "上传检查影像（CT / X 光 / 报告拍照）"}</strong>
+                <span className="muted">{file ? "点击可更换" : "没有影像也可以，直接写症状"}</span>
+              </label>
+              <label className="field">
+                <span>哪里不舒服？多久了？有没有发热、气短、咯血？</span>
+                <textarea
+                  rows={5}
+                  value={text}
+                  placeholder="例如：咳嗽咳痰伴发热三天，体温 38.5 度，走快一点会气短。"
+                  onChange={(event) => setText(event.target.value)}
+                />
+              </label>
+              <Button onClick={submit} loading={busy}>
+                获取分析
+              </Button>
+              {error && <ErrorBox error={error} />}
+              {busy && <Spinner label="正在读图、对照症状…" />}
+            </div>
+          </Card>
+
+          <Card title="已经有编号？" description="输入医生给您的编号，可以重新打开这份记录。">
+            <div className="row gap">
               <input
-                type="file"
-                accept="image/*"
-                hidden
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                className="input mono"
+                placeholder="例如 P-20261207-4A6F"
+                value={lookup}
+                onChange={(event) => setLookup(event.target.value)}
               />
-              <strong>{file ? file.name : "上传检查影像（CT / X 光 / 报告拍照）"}</strong>
-              <span className="muted">{file ? "点击可更换" : "没有影像也可以，直接写症状"}</span>
-            </label>
-            <label className="field">
-              <span>哪里不舒服？多久了？</span>
-              <textarea
-                rows={4}
-                value={text}
-                placeholder="例如：咳嗽两周，晚上更明显，没有发热，上周拍过 CT。"
-                onChange={(event) => setText(event.target.value)}
-              />
-            </label>
-            <Button onClick={submit} loading={busy}>
-              查看说明
-            </Button>
-            {error && <ErrorBox error={error} />}
-            {busy && <Spinner label="正在读图和整理…" />}
-          </div>
-        </Card>
+              <Button variant="ghost" onClick={openExisting} loading={busy}>
+                打开
+              </Button>
+            </div>
+          </Card>
+        </div>
 
         <div className="stack">
-          {result && banner && (
-            <div className={`patient-banner ${result.severity}`}>
+          {caseRow && banner && (
+            <div className={`patient-banner ${caseRow.severity}`}>
               <Pill tone={banner.tone}>{banner.title}</Pill>
-              <p>{result.summary}</p>
+              <p>{analysis?.summary}</p>
+              <div className="case-id-row">
+                <span className="muted">病例编号</span>
+                <code className="case-id">{caseRow.case_id}</code>
+              </div>
               <span className="muted">{banner.hint}</span>
             </div>
           )}
 
-          {result && (
+          {analysis && caseRow && (
             <>
-              <Card title="系统看到了什么" description="只复述能从这张图里测到的内容。">
+              <Card
+                title="系统分析出的方向"
+                description="这是分诊提示，不是诊断；每一条都列了依据，医生会逐条核对。"
+              >
+                {analysis.impressions.length === 0 ? (
+                  <p className="muted">现有描述没有指向特定方向，按常规复诊即可。</p>
+                ) : (
+                  <ul className="impression-list">
+                    {analysis.impressions.map((item) => (
+                      <li key={item.label}>
+                        <div className="row gap between">
+                          <strong>{item.label}</strong>
+                          <Pill tone={CONFIDENCE_TONE[item.confidence] ?? "info"}>
+                            可信度 {item.confidence}
+                          </Pill>
+                        </div>
+                        <ul className="plain-list small">
+                          {item.basis.map((line) => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+
+              <Card title="影像上看到的" description="只写能从这张图测到的内容，不做推断。">
                 <ul className="plain-list">
-                  {result.what_we_saw.map((line) => (
+                  {analysis.findings.map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
+                {analysis.technical.length > 0 && (
+                  <details className="technical">
+                    <summary>测量明细（给医生看）</summary>
+                    <ul className="plain-list mono small">
+                      {analysis.technical.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </Card>
 
               <Card title="建议下一步">
                 <ol className="plain-list ordered">
-                  {result.next_steps.map((step) => (
+                  {analysis.next_steps.map((step) => (
                     <li key={step}>{step}</li>
                   ))}
                 </ol>
               </Card>
 
-              {result.red_flags.length > 0 && (
+              {analysis.red_flags.length > 0 && (
                 <Card title="需要立刻处理的信号">
                   <div className="row wrap gap">
-                    {result.red_flags.map((flag) => (
+                    {analysis.red_flags.map((flag) => (
                       <Pill key={flag} tone="bad">
                         {flag}
                       </Pill>
@@ -110,16 +190,16 @@ export function Patient() {
                 </Card>
               )}
 
-              <p className="patient-disclaimer">{result.disclaimer}</p>
+              <p className="patient-disclaimer">{analysis.disclaimer}</p>
             </>
           )}
 
           {!result && (
-            <Card title="为什么这里不给诊断" description="这是和医院合作的前提。">
+            <Card title="为什么这里能分析、但不能确诊" description="这是和医院合作的前提。">
               <ul className="plain-list">
-                <li>片子上的密度变化有很多原因，单看一张图无法区分炎症、瘢痕、钙化还是其他问题。</li>
-                <li>医生需要结合您的症状、化验、既往片子一起判断，这些信息系统拿不到。</li>
-                <li>所以这里只做两件事：告诉您片子能不能用，以及下一步该找谁。</li>
+                <li>系统能做的：把症状归到几个常见方向，把片子里测到的密度变化翻译成看得懂的话。</li>
+                <li>系统不能做的：区分炎症、瘢痕、钙化还是其他病变——这需要医生结合病史、化验和既往片子。</li>
+                <li>所以每份分析都带编号，医生打开编号就能看到您填的原文、原片和测量数据。</li>
               </ul>
             </Card>
           )}

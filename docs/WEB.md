@@ -74,3 +74,10 @@ quality / not_diagnosis / disclaimer`。这段文字由 `src/medvlm/patient.py` 
 - pnpm 11 默认拦截依赖构建脚本。若报 `Cannot find package 'rollup'`，用 `pnpm install --node-linker=hoisted`。
 - Windows 沙箱里 `vite build` 可能因 esbuild 子进程管道报 `spawn EPERM`，需要一次不受限的执行。
 - `web/dist` 在 `.gitignore` 里，不入库。
+
+## 患者病例（0.29.0）
+
+- 患者端 `/patient`：填症状、可选上传影像 → 得到病例编号 + 分析（方向、依据、影像所见、测量明细、下一步）。编号可以随时重新打开。
+- 医生端 `/cases`：按状态筛选（待处理/已诊断/已关闭），列表显示编号、时间、症状摘要、分级、是否有影像。
+- 医生端 `/cases/:caseId`：患者原文 + 原片 + 系统分析 + 「你的诊断」表单；保存后状态变为 `assessed`，患者重新打开编号能看到已接诊。
+- 数据落在 `data/workflow/patient_cases.sqlite` 与 `data/workflow/patient_cases/{case_id}/image.png`，和复核台同一个工作目录。

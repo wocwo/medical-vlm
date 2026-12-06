@@ -45,6 +45,7 @@ from medvlm.schemas import (
     RAGQueryRequest,
     RAGQueryResponse,
 )
+from medvlm.server.cases_api import create_case_router
 from medvlm.server.clinic import create_clinic_router
 from medvlm.server.pilot import create_pilot_api, create_pilot_router
 
@@ -110,6 +111,7 @@ def create_app(
     # 复核台是独立于模型加载的本地页面，模型未就绪时也应能打开队列。
     app.include_router(create_pilot_router(settings))
     app.include_router(create_pilot_api(settings))
+    app.include_router(create_case_router(settings))
     app.include_router(create_clinic_router(settings))
 
     spa_dir = Path(__file__).resolve().parents[3] / "web" / "dist"

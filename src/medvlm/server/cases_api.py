@@ -1,0 +1,173 @@
+"""Patient-submitted cases and the doctor-side review endpoints.
+
+Two audiences share one record:
+
+- the patient posts symptoms plus an optional image and gets back a case id and
+  a rule-based triage note (:mod:`medvlm.intake`);
+- the doctor lists cases, opens one by its id, sees the same image and text, and
+  records a deeper assessment.
+"""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from PIL import Image
+from pydantic import BaseModel
+
+from medvlm.cases import CASE_STATUSES, CaseRecord, CaseStore
+from medvlm.config import Settings
+from medvlm.intake import analyze_intake
+from medvlm.safety_gate import SafetyGate
+
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+class DoctorAssessment(BaseModel):
+    doctor: str = ""
+    note: str = ""
+    impression: str = ""
+    status: str = "assessed"
+
+
+def case_store(settings: Settings) -> CaseStore:
+    return CaseStore(Path(settings.workflow.review_db_path).parent / "patient_cases.sqlite")
+
+
+def _analysis_payload(record: CaseRecord) -> dict[str, Any]:
+    return {
+        "severity": record.severity,
+        "summary": record.summary,
+        "impressions": list(record.impressions),
+        "findings": list(record.findings),
+        "technical": list(record.technical),
+        "next_steps": list(record.next_steps),
+        "red_flags": list(record.red_flags),
+        "quality": dict(record.quality),
+        "not_diagnosis": True,
+    }
+
+
+def create_case_router(settings: Settings) -> APIRouter:
+    router = APIRouter()
+    safety_gate = SafetyGate()
+
+    async def read_image(file: UploadFile) -> tuple[Image.Image, bytes]:
+        raw = await file.read(_MAX_IMAGE_BYTES + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="空图片")
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="图片超过 8MB")
+        try:
+            image = Image.open(io.BytesIO(raw))
+            image.load()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"无法读取图片：{exc}") from exc
+        return image, raw
+
+    def require_case(store: CaseStore, case_id: str) -> CaseRecord:
+        record = store.get(case_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"没有这条病例：{case_id}")
+        return record
+
+    @router.post("/clinic/patient/cases")
+    async def submit_case(
+        file: UploadFile | None = File(default=None),
+        text: str = Form(default=""),
+    ) -> dict[str, Any]:
+        text = text.strip()
+        if not text and file is None:
+            raise HTTPException(status_code=400, detail="请至少填写症状或上传一张影像")
+        decision = safety_gate.check_input(text) if text else None
+        if decision is not None and decision.blocked:
+            raise HTTPException(
+                status_code=400,
+                detail="输入包含越权指令或高风险内容，已拦截；请改为正常医学问题。",
+            )
+        image: Image.Image | None = None
+        raw: bytes | None = None
+        if file is not None:
+            image, raw = await read_image(file)
+        analysis = analyze_intake(decision.redacted_text if decision else text, image=image, gate=safety_gate)
+        with case_store(settings) as store:
+            record = store.create(
+                text=(decision.redacted_text if decision else text),
+                severity=analysis.severity,
+                summary=analysis.summary,
+                impressions=[item.to_dict() for item in analysis.impressions],
+                findings=analysis.findings,
+                technical=analysis.technical,
+                next_steps=analysis.next_steps,
+                red_flags=analysis.red_flags,
+                quality=analysis.quality,
+                image_bytes=raw,
+            )
+        return {
+            "case": record.to_dict(),
+            "analysis": analysis.to_dict(),
+            "disclaimer": analysis.disclaimer,
+        }
+
+    @router.get("/clinic/patient/cases/{case_id}")
+    async def read_own_case(case_id: str) -> dict[str, Any]:
+        with case_store(settings) as store:
+            record = require_case(store, case_id)
+        return {"case": record.to_dict(), "analysis": _analysis_payload(record)}
+
+    @router.get("/api/cases")
+    async def list_cases(status: str = "", limit: int = 50) -> dict[str, Any]:
+        wanted = status.strip()
+        if wanted and wanted not in CASE_STATUSES:
+            raise HTTPException(status_code=400, detail=f"未知状态：{wanted}")
+        with case_store(settings) as store:
+            records = store.list(status=wanted or None, limit=limit)
+            stats = store.stats()
+        return {
+            "cases": [record.to_dict() for record in records],
+            "stats": stats,
+            "statuses": list(CASE_STATUSES),
+        }
+
+    @router.get("/api/cases/{case_id}")
+    async def read_case(case_id: str) -> dict[str, Any]:
+        with case_store(settings) as store:
+            record = require_case(store, case_id)
+        return {"case": record.to_dict(), "analysis": _analysis_payload(record)}
+
+    @router.get("/api/cases/{case_id}/image")
+    async def case_image(case_id: str) -> FileResponse:
+        with case_store(settings) as store:
+            record = require_case(store, case_id)
+            target = store.image_file(case_id)
+        if not record.image_path or not target.exists():
+            raise HTTPException(status_code=404, detail="这条病例没有影像")
+        return FileResponse(target)
+
+    @router.post("/api/cases/{case_id}/assessment")
+    async def assess_case(case_id: str, payload: DoctorAssessment) -> dict[str, Any]:
+        doctor = payload.doctor.strip()
+        if not doctor:
+            raise HTTPException(status_code=400, detail="请填写医生姓名或工号")
+        if payload.status not in CASE_STATUSES:
+            raise HTTPException(status_code=400, detail=f"未知状态：{payload.status}")
+        with case_store(settings) as store:
+            record = store.assess(
+                case_id,
+                doctor=doctor,
+                note=payload.note,
+                impression=payload.impression,
+                status=payload.status,
+            )
+            if record is None:
+                raise HTTPException(status_code=404, detail=f"没有这条病例：{case_id}")
+        return {"case": record.to_dict()}
+
+    return router
+
+
+__all__ = ["create_case_router"]
