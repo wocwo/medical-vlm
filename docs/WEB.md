@@ -40,6 +40,7 @@ python -m medvlm serve --mock --port 8080 # 打开 http://localhost:8080/app/
 | 知识助手 | `POST /clinic/assistant` |
 | 影像工具 | `POST /clinic/imaging`（multipart） |
 | Agent 会话 | `POST /clinic/agent` + `GET /clinic/agent/sessions/{id}` |
+| 患者端 | `POST /clinic/patient/explain`（multipart，file 可选） |
 | 复核队列 / 详情 | `GET /api/reviews`、`GET /api/reviews/{id}`、`POST /api/reviews/{id}/decision`、`GET /api/reviews/{id}/image` |
 
 ## 后端接口约定
@@ -48,6 +49,20 @@ python -m medvlm serve --mock --port 8080 # 打开 http://localhost:8080/app/
 - 复核决定：`{"action": "approve"|"reject", "reviewer": "...", "note": "...", "edited_report": "..."}`；
   重复决定返回 409，未知 action 返回 400。
 - 详情里的 `record.provenance` 就是“草稿从哪来”（会话 id、planner、工具步骤、事实键），0.19.0 之前的记录为空对象。
+
+## 医生端与患者端
+
+侧栏顶部有角色切换，状态存在 `localStorage`：
+
+- `doctor`：六个页面全开，外加一个「患者端预览」入口。
+- `patient`：只剩「就诊说明」（`/patient`）；访问医生页面会被 `<DoctorOnly>` 重定向回患者端。
+
+患者端只调用 `POST /clinic/patient/explain`，拿到的是 `severity / what_we_saw / next_steps / red_flags /
+quality / not_diagnosis / disclaimer`。这段文字由 `src/medvlm/patient.py` 的确定性规则生成，不走模型，
+也不展示 HU 数值、ROI 表格或指南引用——患者需要的是“能不能用、看到什么、下一步找谁”。
+
+这一层是**界面分层**，不是权限系统：真正的 RBAC（患者只能看自己的会话、医生才有队列权限）属于试点部署，
+见 README 路线图第 8 条。
 
 ## 为什么是 HashRouter
 

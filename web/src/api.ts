@@ -193,6 +193,17 @@ export interface AgentSessionRow {
   ok: boolean;
 }
 
+export interface PatientExplanation {
+  severity: "ok" | "attention" | "urgent";
+  summary: string;
+  what_we_saw: string[];
+  next_steps: string[];
+  red_flags: string[];
+  quality: { ok: boolean; action: string; reasons: string[] };
+  not_diagnosis: boolean;
+  disclaimer: string;
+}
+
 export interface ReviewRow {
   review_id: string;
   case_id: string;
@@ -306,4 +317,11 @@ export const api = {
     ),
 
   reviewImageUrl: (reviewId: string) => `/api/reviews/${encodeURIComponent(reviewId)}/image`,
+
+  explainForPatient: (payload: { file?: File | null; text: string }) => {
+    const form = new FormData();
+    if (payload.file) form.append("file", payload.file);
+    form.append("text", payload.text);
+    return request<PatientExplanation>("/clinic/patient/explain", { method: "POST", body: form });
+  },
 };

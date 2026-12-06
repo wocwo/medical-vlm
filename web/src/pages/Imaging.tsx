@@ -38,9 +38,25 @@ export function Imaging() {
   return (
     <div className="stack">
       <PageHeader
-        title="影像工具"
-        description="先过质量闸门，再做 3×3 ROI 测量；这里产出的数字是 Agent 报告唯一的数值来源。"
+        title="影像工具：质控与测量"
+        description="这一步不是“看病”，而是判断片子能不能用、把区域量成数字；诊断文字由下一步的 Agent 生成。"
       />
+
+      <div className="notice">
+        <strong>这里做的是两件很具体的事</strong>
+        <ul>
+          <li>
+            <b>质量检查</b>：用亮度、对比度、边缘密度和环状伪影判断这张图能不能判读；不合格会直接拒绝，不给结论。
+          </li>
+          <li>
+            <b>ROI 测量</b>：把影像切成 3×3，逐格算平均 / 95 分位 / 最大 HU 和高密度面积——这些数字是后面报告里唯一允许引用的数值。
+          </li>
+        </ul>
+        <p className="muted">
+          想看“这张片子提示什么”，请到「Agent 会话」上传同一张图：它会先跑这两个工具，再检索指南、做安全检查，
+          最后生成一份带校验的报告草稿。
+        </p>
+      </div>
 
       <div className="split">
         <Card title="上传与参数">

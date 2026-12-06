@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from medvlm.agent.router import CaseRouter
 from medvlm.clinic import DISCLAIMER, ClinicEngine
 from medvlm.config import Settings
+from medvlm.patient import explain_for_patient
 from medvlm.rag.engine import RagEngine
 from medvlm.safety_gate import SafetyGate, audit_event
 from medvlm.tools.imaging import ImagingToolkit
@@ -216,7 +217,7 @@ claim 级证据与人工签字。所有页面都是研究原型，不替代医�
 <div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
 <div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
 <div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
-<div class="stat"><b>500</b><span>自动化测试</span></div>
+<div class="stat"><b>509</b><span>自动化测试</span></div>
 <div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
 <p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
 
@@ -513,6 +514,27 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             "route": case_router.route("影像测量", has_image=True).as_dict(),
             "tool": result.as_dict(),
         }
+
+    @router.post("/clinic/patient/explain")
+    async def patient_explain(
+        file: UploadFile | None = File(default=None),
+        text: str = Form(default=""),
+    ) -> dict[str, Any]:
+        """患者端：只做通俗说明与就医指引，不给诊断。"""
+
+        image: Image.Image | None = None
+        if file is not None:
+            raw = await file.read(_MAX_IMAGE_BYTES + 1)
+            if not raw:
+                raise HTTPException(status_code=400, detail="空图片")
+            if len(raw) > _MAX_IMAGE_BYTES:
+                raise HTTPException(status_code=413, detail="图片超过 8MB")
+            try:
+                image = Image.open(io.BytesIO(raw))
+                image.load()
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"无法读取图片：{exc}") from exc
+        return explain_for_patient(image, text, gate=safety_gate).to_dict()
 
     async def agent_input(file: UploadFile, question: str) -> tuple[Image.Image, str, Any]:
         """两个入口（阻塞式 / SSE）共用的读图 + 输入安全检查。"""

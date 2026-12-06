@@ -78,7 +78,7 @@ pre {
   font-size: 12.5px;
 }
 
-/* ---------------------------------------------------------------- 布局 */
+/* ---------------------------------------------------------------- 甯冨眬 */
 
 .shell {
   display: grid;
@@ -264,7 +264,7 @@ pre {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-/* ---------------------------------------------------------------- 卡片 */
+/* ---------------------------------------------------------------- 鍗＄墖 */
 
 .card {
   background: var(--panel);
@@ -328,7 +328,7 @@ pre {
   min-width: 0;
 }
 
-/* ---------------------------------------------------------------- 控件 */
+/* ---------------------------------------------------------------- 鎺т欢 */
 
 .btn {
   display: inline-flex;
@@ -526,7 +526,7 @@ textarea {
   text-align: center;
 }
 
-/* ---------------------------------------------------------------- 数据展示 */
+/* ---------------------------------------------------------------- 鏁版嵁灞曠ず */
 
 .kv {
   margin: 0;
@@ -665,7 +665,7 @@ tr.row-hot td {
   background: var(--bad);
 }
 
-/* ---------------------------------------------------------------- 预问诊 */
+/* ---------------------------------------------------------------- 棰勯棶璇?*/
 
 .chat {
   display: flex;
@@ -709,7 +709,7 @@ tr.row-hot td {
   flex: 1;
 }
 
-/* ---------------------------------------------------------------- 影像 / 文件 */
+/* ---------------------------------------------------------------- 褰卞儚 / 鏂囦欢 */
 
 .dropzone {
   border: 1.5px dashed var(--line-strong);
@@ -743,7 +743,7 @@ tr.row-hot td {
   width: auto;
 }
 
-/* ---------------------------------------------------------------- Agent 轨迹 */
+/* ---------------------------------------------------------------- Agent 杞ㄨ抗 */
 
 .timeline {
   list-style: none;
@@ -788,7 +788,7 @@ tr.row-hot td {
   margin: 4px 0;
 }
 
-/* ---------------------------------------------------------------- 知识助手 */
+/* ---------------------------------------------------------------- 鐭ヨ瘑鍔╂墜 */
 
 .examples {
   margin-top: 10px;
@@ -811,7 +811,7 @@ tr.row-hot td {
   margin: 4px 0;
 }
 
-/* ---------------------------------------------------------------- 复核 */
+/* ---------------------------------------------------------------- 澶嶆牳 */
 
 .review-image {
   width: 100%;
@@ -844,7 +844,7 @@ tr.row-hot td {
   white-space: pre-wrap;
 }
 
-/* ---------------------------------------------------------------- 响应式 */
+/* ---------------------------------------------------------------- 鍝嶅簲寮?*/
 
 @media (max-width: 1080px) {
   .grid.cols-3 {
@@ -872,4 +872,130 @@ tr.row-hot td {
   .main {
     padding: 18px;
   }
+}
+
+/* ---- 瑙掕壊鍒囨崲锛堝尰鐢熺 / 鎮ｈ€呯锛?---- */
+.role-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 14px 10px 10px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.role-switch button {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 6px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--sidebar-ink);
+  background: transparent;
+  cursor: pointer;
+}
+
+.role-switch button.active {
+  background: #fff;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.nav-item.subtle {
+  opacity: 0.72;
+}
+
+/* ---- 鎮ｈ€呯 ---- */
+.patient-split {
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  align-items: start;
+}
+
+.patient-drop {
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  padding: 26px 18px;
+  text-align: center;
+  display: grid;
+  gap: 6px;
+  cursor: pointer;
+  background: #f8fafc;
+}
+
+.patient-drop:hover {
+  border-color: var(--accent);
+}
+
+.patient-banner {
+  border-radius: 14px;
+  padding: 18px 20px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.patient-banner p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.patient-banner.urgent {
+  border-color: #fecaca;
+  background: #fff5f5;
+}
+
+.patient-banner.attention {
+  border-color: #fed7aa;
+  background: #fffbeb;
+}
+
+.patient-banner.ok {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.plain-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  line-height: 1.65;
+}
+
+.plain-list.ordered {
+  list-style: decimal;
+}
+
+.patient-disclaimer {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--muted);
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f1f5f9;
+}
+
+.notice {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: grid;
+  gap: 8px;
+  line-height: 1.65;
+}
+
+.notice ul {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+
+.notice p {
+  margin: 0;
 }
