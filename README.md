@@ -24,8 +24,8 @@
 - **claim 级证据校验**：拦截“低密度数值写成高密度/出血”、ROI 数值错配、引用不存在的 ROI；校验不过就降级为 safe report。
 - **真实的人工复核闭环**：API VLM 生成草稿 → FastAPI `/pilot` 队列 → 复核人改稿、approve/reject → SQLite 留 reviewer 与时间。
 - **DeepSeek 模拟医生短评**：没有真实 reader study 时，用 DeepSeek 只读报告文本与工具事实，生成结构化短评（决策/四维评分/是否覆盖），写入 sidecar 并在 `/pilot` 展示；**合成评审，不是真实医生**。
-- **医院工作台 demo**：`/clinic` 把预问诊（症状归一 + 红旗 + 缺失项）、知识库检索、临床助手和 `/pilot` 影像复核放在同一页；24 条演示知识、12 条种子检索 query，明确标注 `unreviewed`，不是 5000 份医院 SOP。
-- **指南 PDF 页级导入**：manifest + PyMuPDF 清洗/分页/chunk，保留 `doc_id/page/section/version/license`；引用显示到 `p.N`，不再只给文档名。
+- **医院工作台 demo**：`/clinic` 把预问诊（症状归一 + 红旗 + 缺失项）、知识库检索、临床助手和 `/pilot` 影像复核放在同一页；24 条种子知识 + 1 份 36 页真实指南、12 条种子 + 20 条指南 query，明确标注 `unreviewed`，不是 5000 份医院 SOP。
+- **指南 PDF 页级导入**：manifest + PyMuPDF 清洗/分页/chunk，保留 `doc_id/page/section/version/license`；引用显示到 `p.N`，不再只给文档名。中国 2018 PE 指南已实际导入为 113 chunks，20 条页面级 query 的 Hit@4=1.000。
 - **多 Agent 路由 + 专用影像工具**：规则路由到预问诊/知识/影像/复核；质量、ROI、HU、高密度候选四个只读影像工具，13 条路由回归 13/13。
 - **安全闸门**：输入 PII 脱敏、提示注入拦截、B0–B4 分级；输出拦截具体剂量/手术化疗指令/确定性诊断，事件写 `safety_audit.jsonl`。
 - **可运行的证据，不是概念图**：`433 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
@@ -52,7 +52,7 @@
 | 链路 | 当前实现 | 明确边界 |
 | --- | --- | --- |
 | 预问诊 | 症状词表归一、持续时间抽取、红旗规则、缺失项、下一问 | 规则 + demo，不是分诊诊断 |
-| 临床助手 | RAG 检索 24 条演示知识，返回 `[K1]` 引用与原文 | 知识库 `unreviewed`，不能当指南 |
+| 临床助手 | RAG 检索 24 条种子知识 + 1 份 PE 指南，返回 `[K1]` 引用与原文/页码 | 知识库 `unreviewed`，不能当指南 |
 | 影像复核 | `/pilot` claim 校验、队列、改稿、approve/reject、DeepSeek 合成短评 | 合成评审，不是真实 reader study |
 | 路由 / 安全 | `/clinic/route` 规则路由 + B0–B4 安全分级 + PII 脱敏/注入拦截 | 规则层，不是分诊/临床安全系统 |
 | 影像工具 | `/clinic/imaging`：质量、ROI、HU、高密度候选四个只读工具 | 像素测量，不是诊断 |
@@ -73,11 +73,12 @@ curl -s localhost:8080/clinic/preconsult -H 'Content-Type: application/json' \
 返回 `reply / structured / citations / red_flags / disclaimer`；命中红旗只提示立即线下就医，
 不做诊断、不开药。知识助手无命中时会明确说“知识库没有依据”，不编造引用。
 
-**范围**：24 条教材整理稿不是医院知识库；12 条种子 query 的 Hit@1/3/4=1.000 只是回归，
-不是医学 benchmark。没有 PACS/HIS、RBAC、电子签名、多院部署和真实医生盲评；这些是
-参考项目里的落地能力，不是本仓库已完成的指标。详见 [docs/CLINIC.md](docs/CLINIC.md)。
+**范围**：24 条教材整理稿 + 1 份 36 页 PE 指南不是医院知识库；12 条种子 query 的
+Hit@1/3/4=1.000 只是回归，20 条指南 query 的 Hit@4=1.000 也只有一个文档、不是医生标注
+benchmark。没有 PACS/HIS、RBAC、电子签名、多院部署和真实医生盲评；这些是参考项目里的
+落地能力，不是本仓库已完成的指标。详见 [docs/CLINIC.md](docs/CLINIC.md)。
 
-## 指南 PDF 页级导入（0.14.0，实验）
+## 指南 PDF 页级导入（0.14.0，实验；已导入 1 份）
 
 真实指南/说明书全文通常有版权，所以仓库**不提交 PDF**，只提供导入器和 manifest 规范。
 先安装 PDF 解析可选依赖（默认安装不拉 PyMuPDF）：
@@ -106,10 +107,31 @@ python scripts/ingest_guidelines.py \
 检索时 `[K1]` 会显示来源、版本、页码和章节。页眉页脚/孤立页码在切块前清掉；
 扫描版 PDF 需要先 OCR，扫描件不会被假装成有文本层。
 
-**当前边界**：仓库里还没有 10 份真实 PDF；`data/eval/resp_retrieval.jsonl` 的
-20 条 query 是在现有 24 条种子上做的回归（Hit@1/3/4 均为 1.000），**不是**
-真实指南 benchmark。真实评测至少需要 30–50 份授权 PDF、60–100 条医生标注
-query 和版本管理。详见 [data/guidelines/README.md](data/guidelines/README.md)。
+**本次实际导入（2026-12）**：中国《肺血栓栓塞症诊治与预防指南》（2018，36 页）作为
+`cma-pe-2018` 导入，36 页 → **113 chunks**，全部 `unreviewed`；PDF 不提交仓库，只提交
+`data/guidelines/manifest.jsonl` 与 20 条页面级 query `data/eval/guidelines_retrieval.jsonl`。
+用 `configs/serve.guidelines.yaml` 可复现：
+
+```bash
+python scripts/ingest_guidelines.py \
+  --manifest data/guidelines/manifest.jsonl \
+  --docs-dir data/guidelines \
+  --out data/guidelines/kb.jsonl \
+  --report reports/guideline_ingest.json
+python -m medvlm index --rebuild \
+  --kb data/guidelines/kb.jsonl --index-dir data/index/guidelines
+python scripts/evaluate_retrieval.py \
+  --cases data/eval/guidelines_retrieval.jsonl \
+  --kb data/guidelines/kb.jsonl --index data/index/guidelines --top-k 4
+```
+
+![指南页级引用](docs/assets/clinic-guideline-answer.png)
+
+20 条 query 的页面级结果：**Hit@1=0.700、Hit@3=0.950、Hit@4=1.000、MRR=0.8375**
+（RAG v2 为 0.650/1.000/1.000/0.8075，v2 反而降低 @1，所以 demo 用 v1）；命中页例如
+`p.6 1．CTPA`、`p.12 抗凝治疗`。这是**一个文档、作者自建 query** 的回归，不是医生标注
+benchmark；真实评测至少需要 30–50 份授权 PDF、60–100 条医生标注 query 和版本管理。
+详见 [data/guidelines/README.md](data/guidelines/README.md)。
 
 ## 多 Agent 路由、影像工具与安全闸门（0.15.0，实验）
 

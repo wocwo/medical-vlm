@@ -37,7 +37,9 @@ _HEADING_RE = re.compile(
     r"第[一二三四五六七八九十百]+[章节部分]"
     r"|[一二三四五六七八九十]+[、.．]"
     r"|[（(][一二三四五六七八九十]+[）)]"
-    r"|\d+(?:\.\d+){0,3}[、.．]?\s+\S"
+    # 只把带编号分隔符的标题当标题；避免 "1 咯血" / "100 U/kg" 这类表头/数值行
+    r"|\d+(?:\.\d+)+[、.．]?\s+\S"
+    r"|\d+[、.．]\s*\S"
     r"|chapter\s+\d+"
     r")\s*",
     re.IGNORECASE,
@@ -195,7 +197,9 @@ def detect_section(text: str, previous: str = "") -> str:
         if not candidate or len(candidate) > 48 or len(candidate) < 2:
             continue
         if _HEADING_RE.match(candidate):
-            section = candidate
+            # 取页内第一个标题，而不是最后一个：页面末尾的小节/表格标题
+            # 往往只是局部标签，拿来当整页 section 会误导引用。
+            return candidate
     return section
 
 

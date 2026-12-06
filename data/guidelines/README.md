@@ -58,6 +58,10 @@ python scripts/ingest_guidelines.py \
 
 页眉页脚与孤立页码会在切块前清掉。
 
+本仓库实际带的一行业务示例是 `cma-pe-2018`（中国 2018 肺血栓栓塞症指南，36 页）。
+导入结果为 **113 chunks**；PDF 在 `.gitignore` 中，仓库只保留本 README、manifest 与
+`data/eval/guidelines_retrieval.jsonl`。
+
 ## 4. 建索引并评测
 
 ```bash
@@ -90,4 +94,9 @@ python scripts/evaluate_retrieval.py \
 - **页码**：引用里的 `p.N` 是 PDF 物理页；如果期刊/书籍印刷页码不同，需要在
   manifest 或外部映射中另记。
 - **评测**：种子 query 的命中率只是回归，不是医学检索 benchmark；真实评测需要
-  医生标注的 query-document 对、去重语料和版本管理。
+  医生标注的 query-document 对、去重语料和版本管理。当前 20 条 PE query 只有
+  1 份文档，v1 页面级 Hit@1/3/4=0.700/0.950/1.000、MRR=0.8375；不能外推为
+  医学检索召回率。
+- **不能用的情况**：扫描件无文本层、PDF 页码与印刷页码不一致、指南已过期、
+  多版本混在一起，以及没有授权来源的全文；这些都应先人工处理，不要让导入器
+  猜。

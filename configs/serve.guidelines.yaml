@@ -1,0 +1,22 @@
+﻿model:
+  backend: mock
+  max_new_tokens: 256
+rag:
+  enabled: true
+  kb_path: data/guidelines/kb.jsonl
+  index_dir: data/index/guidelines
+  embedding_model: hashing
+  embedding_dim: 2048
+  top_k: 4
+  min_score: 0.2
+  hybrid_alpha: 0.5
+  max_context_chars: 2400
+server:
+  host: 127.0.0.1
+  port: 8083
+  max_upload_mb: 10
+  concurrency: 2
+safety:
+  append_disclaimer: true
+  require_review_notice: true
+log_level: INFO

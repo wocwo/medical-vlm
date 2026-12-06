@@ -1,0 +1,20 @@
+{"id": "pe-definition", "query": "肺栓塞的定义和最常见类型是什么？", "expected_ids": ["guide:cma-pe-2018:p1:c1", "guide:cma-pe-2018:p1:c2"], "note": "page 1"}
+{"id": "pe-vte", "query": "PTE和DVT为什么统称为VTE？", "expected_ids": ["guide:cma-pe-2018:p1:c1", "guide:cma-pe-2018:p1:c2"], "note": "page 1"}
+{"id": "pe-symptoms", "query": "急性PTE常见的临床症状和体征有哪些？", "expected_ids": ["guide:cma-pe-2018:p5:c1", "guide:cma-pe-2018:p5:c2", "guide:cma-pe-2018:p5:c3"], "note": "page 5"}
+{"id": "pe-ddymer", "query": "D-二聚体阴性能否排除急性PTE？", "expected_ids": ["guide:cma-pe-2018:p5:c1", "guide:cma-pe-2018:p5:c2", "guide:cma-pe-2018:p5:c3"], "note": "page 5"}
+{"id": "pe-ctpa", "query": "CTPA诊断PTE的直接征象是什么？", "expected_ids": ["guide:cma-pe-2018:p6:c1", "guide:cma-pe-2018:p6:c2", "guide:cma-pe-2018:p6:c3"], "note": "page 6"}
+{"id": "pe-vq", "query": "V/Q显像在哪些患者中优先使用？", "expected_ids": ["guide:cma-pe-2018:p6:c1", "guide:cma-pe-2018:p6:c2", "guide:cma-pe-2018:p6:c3"], "note": "page 6"}
+{"id": "pe-risk", "query": "PTE危险分层如何划分高危、中危和低危？", "expected_ids": ["guide:cma-pe-2018:p7:c1", "guide:cma-pe-2018:p7:c2", "guide:cma-pe-2018:p7:c3"], "note": "page 7"}
+{"id": "pe-wells", "query": "Wells评分和修订版Geneva评分怎么用于疑诊PTE？", "expected_ids": ["guide:cma-pe-2018:p8:c1", "guide:cma-pe-2018:p8:c2", "guide:cma-pe-2018:p8:c3"], "note": "page 8"}
+{"id": "pe-unstable", "query": "血流动力学不稳定的疑似PTE如何处理？", "expected_ids": ["guide:cma-pe-2018:p8:c1", "guide:cma-pe-2018:p8:c2", "guide:cma-pe-2018:p8:c3"], "note": "page 8"}
+{"id": "pe-initial-anticoag", "query": "急性PTE初始抗凝可选用哪些药物？", "expected_ids": ["guide:cma-pe-2018:p12:c1", "guide:cma-pe-2018:p12:c2", "guide:cma-pe-2018:p12:c3"], "note": "page 12"}
+{"id": "pe-warfarin", "query": "华法林长期抗凝的INR目标是多少？", "expected_ids": ["guide:cma-pe-2018:p12:c1", "guide:cma-pe-2018:p12:c2", "guide:cma-pe-2018:p12:c3"], "note": "page 12"}
+{"id": "pe-duration", "query": "急性PTE抗凝疗程至少多久？", "expected_ids": ["guide:cma-pe-2018:p12:c1", "guide:cma-pe-2018:p12:c2", "guide:cma-pe-2018:p12:c3"], "note": "page 12"}
+{"id": "pe-thrombolysis", "query": "急性高危PTE溶栓的推荐方案是什么？", "expected_ids": ["guide:cma-pe-2018:p14:c1", "guide:cma-pe-2018:p14:c2", "guide:cma-pe-2018:p14:c3"], "note": "page 14"}
+{"id": "pe-pregnancy-drug", "query": "妊娠合并急性PTE首选什么抗凝药？", "expected_ids": ["guide:cma-pe-2018:p15:c1", "guide:cma-pe-2018:p15:c2", "guide:cma-pe-2018:p15:c3"], "note": "page 15"}
+{"id": "pe-pregnancy-imaging", "query": "妊娠合并PTE为什么优先选择V/Q显像而不是CTPA？", "expected_ids": ["guide:cma-pe-2018:p15:c1", "guide:cma-pe-2018:p15:c2", "guide:cma-pe-2018:p15:c3"], "note": "page 15"}
+{"id": "pe-bleeding", "query": "急性PTE合并活动性大出血怎么处理？", "expected_ids": ["guide:cma-pe-2018:p16:c1", "guide:cma-pe-2018:p16:c2", "guide:cma-pe-2018:p16:c3"], "note": "page 16"}
+{"id": "pe-right-heart", "query": "右心血栓如何诊断和治疗？", "expected_ids": ["guide:cma-pe-2018:p17:c1", "guide:cma-pe-2018:p17:c2", "guide:cma-pe-2018:p17:c3"], "note": "page 17"}
+{"id": "pe-cteph", "query": "CTEPH的诊断标准是什么？", "expected_ids": ["guide:cma-pe-2018:p18:c1", "guide:cma-pe-2018:p18:c2", "guide:cma-pe-2018:p18:c3"], "note": "page 18"}
+{"id": "pe-surgery-risk", "query": "外科手术患者VTE风险用什么评分？", "expected_ids": ["guide:cma-pe-2018:p19:c1", "guide:cma-pe-2018:p19:c2"], "note": "page 19"}
+{"id": "pe-medical-prevention", "query": "内科住院患者VTE高风险如何预防？", "expected_ids": ["guide:cma-pe-2018:p21:c1", "guide:cma-pe-2018:p21:c2", "guide:cma-pe-2018:p21:c3"], "note": "page 21"}

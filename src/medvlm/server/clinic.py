@@ -77,7 +77,7 @@ def _kb_stats(path: Path) -> dict[str, Any]:
 
 def _page(settings: Settings) -> str:
     stats = _kb_stats(Path(settings.rag.kb_path))
-    kb_label = f"{stats['documents']} 条演示知识"
+    kb_label = f"{stats['documents']} 条已索引知识"
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
