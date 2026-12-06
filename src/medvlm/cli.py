@@ -11,6 +11,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import Any
 
 from medvlm import __version__
 from medvlm.config import Settings
@@ -460,6 +461,38 @@ def _cmd_diagnose(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def _draft_provenance(
+    result: Any,
+    *,
+    planner_name: str,
+    session_id: str | None,
+) -> dict[str, Any]:
+    """草稿来源：复核台据此回答"这份诊断怎么来的"。"""
+
+    return {
+        "source": "agent_session" if session_id else "agent_run",
+        "session_id": session_id,
+        "planner": planner_name,
+        "model": result.model,
+        "version": __version__,
+        "steps": [
+            {
+                "step": step.step,
+                "action": (step.decision or {}).get("action"),
+                # finalize/refuse 不是工具调用，tool 列留空，避免“finalize finalize”。
+                "tool": (step.decision or {}).get("tool")
+                if (step.decision or {}).get("action") == "tool"
+                else None,
+                "ok": None if not step.result else step.result.get("ok"),
+                "summary": str((step.result or {}).get("summary") or "")[:120],
+            }
+            for step in result.steps
+        ],
+        "fact_keys": [fact.key for fact in result.facts],
+        "trace_path": result.trace_path,
+    }
+
+
 def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
     if args.agent_command == "review":
         return _cmd_agent_review(args)
@@ -535,6 +568,7 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
         trace_path = out_dir / "trace.jsonl"
     else:
         trace_path = Path(settings.agent.trace_dir) / f"agent-{request_id}.jsonl"
+    session_id: str | None = None
     if getattr(args, "events", None):
         from medvlm.agent import AgentController, ControllerState, EventStore
 
@@ -551,6 +585,7 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
             modality=args.modality,
             request_id=request_id,
         )
+        session_id = controller.session_id
         try:
             while controller.state is ControllerState.RUNNING:
                 outcome = controller.step()
@@ -613,6 +648,11 @@ def _cmd_agent(args: argparse.Namespace, settings: Settings) -> int:
                 facts=[fact.to_dict() for fact in result.facts],
                 verification=result.verification,
                 safe_mode=result.safe_mode,
+                provenance=_draft_provenance(
+                    result,
+                    planner_name=planner_name,
+                    session_id=session_id,
+                ),
             )
             if getattr(args, "review_db", None):
                 from medvlm.review_store import ReviewStore

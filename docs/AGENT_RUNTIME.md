@@ -166,10 +166,36 @@ controller.close()
 
 `controller.events()` 返回已持久化事件；`controller.save()` 写快照；`controller.pause()/resume()` 改变 lifecycle，不丢事实。
 
+## 草稿来源（provenance）
+
+复核台需要的不是“整段对话”，而是一句话：这份诊断是哪个会话、用什么工具、基于哪些事实写出来的。
+`create_review(..., provenance=...)` 把它写进 `review.json`：
+
+```json
+{
+  "source": "agent_session",
+  "session_id": "sess-58bb96c3da8f",
+  "planner": "rule",
+  "model": "mock",
+  "version": "0.19.0",
+  "steps": [
+    {"step": 1, "action": "tool", "tool": "imaging.quality", "ok": true, "summary": "质量检查：ok"},
+    {"step": 2, "action": "tool", "tool": "imaging.measure", "ok": true, "summary": "测量 9 个 ROI：..."}
+  ],
+  "fact_keys": ["quality", "measure", "rag", "red_flags"],
+  "trace_path": "trace.jsonl"
+}
+```
+
+- CLI `agent run --events … --out … --review` 自动组装；没有 `--events` 时 `source` 为 `agent_run`、`session_id` 为 `null`。
+- `/pilot/{review_id}` 详情页渲染“草稿来源”：会话 id、模型/planner/版本、逐步工具、事实键、trace 路径，并附
+  `python -m medvlm agent replay --session … --events …` 的重放命令。
+- 0.19.0 之前的记录没有 `provenance`，页面显示“没有来源字段”，不做推断。
+
 ## 边界
 
 - 这是 P0 运行时层，不是多 Agent 编排器；`clinic/router.py` 的规则路由仍然独立。
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 463 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 472 passed / 2 skipped。

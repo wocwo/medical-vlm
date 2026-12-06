@@ -138,3 +138,59 @@ def test_pilot_filters_by_status(tmp_path: Path, status: str) -> None:
     response = client.get(f"/pilot?status={status}")
     assert response.status_code == 200
     assert review_id in response.text
+
+
+def test_pilot_detail_shows_draft_provenance(tmp_path: Path) -> None:
+    image = tmp_path / "case.png"
+    Image.new("RGB", (32, 32), "gray").save(image)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    record = create_review(
+        out_dir,
+        report="AI draft report",
+        image=str(image),
+        prompt="describe",
+        model="mock",
+        profile="local",
+        provenance={
+            "source": "agent_session",
+            "session_id": "sess-abc123",
+            "planner": "rule",
+            "model": "mock",
+            "version": "0.19.0",
+            "steps": [
+                {
+                    "step": 1,
+                    "action": "tool",
+                    "tool": "imaging.quality",
+                    "ok": True,
+                    "summary": "质量检查：ok",
+                },
+                {"step": 2, "action": "finalize", "tool": None, "ok": True, "summary": "已生成报告"},
+            ],
+            "fact_keys": ["quality", "measure"],
+            "trace_path": "trace.jsonl",
+        },
+    )
+    db_path = tmp_path / "reviews.sqlite"
+    with ReviewStore(db_path) as store:
+        store.register(record, out_dir=out_dir, group="abnormal", latency_ms=900)
+    settings = Settings(workflow=WorkflowSettings(review_db_path=db_path))
+    app = FastAPI()
+    app.include_router(create_pilot_router(settings, allowed_roots=(tmp_path,)))
+    client = TestClient(app)
+
+    detail = client.get(f"/pilot/{record['review_id']}")
+    assert detail.status_code == 200
+    assert "草稿来源" in detail.text
+    assert "sess-abc123" in detail.text
+    assert "imaging.quality" in detail.text
+    assert "agent replay" in detail.text
+    assert "quality、measure" in detail.text
+
+
+def test_pilot_detail_says_when_provenance_is_missing(tmp_path: Path) -> None:
+    client, review_id, _ = _client(tmp_path)
+    detail = client.get(f"/pilot/{review_id}")
+    assert detail.status_code == 200
+    assert "没有来源字段" in detail.text

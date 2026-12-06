@@ -2235,3 +2235,51 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 - `/pilot` 详情页显示“这条草稿来自哪个会话 + 轨迹”，把复核和会话真正对上；
 - SSE 推送事件（`events` 已经是增量文件，可直接 tail），让网页实时看到 step；
 - P2：`AgentDelegateAction` + 一个父/子 controller 的最小委托闭环。
+## 40. 2026-12-06 / 0.19.0 / 草稿来源：复核台能回答“这份诊断从哪来”
+
+### 背景
+
+`/pilot` 有队列、改稿、approve/reject，但详情页只写“模型”和“问题”。医生问的最实际的问题
+是：这条草稿是谁跑出来的、用了哪些工具、引用的是哪几次测量。旧 `review.json` 有
+`facts` 和 `trace_path`，却没有会话 id 和 planner——一旦有多个 planner（rule/llm/scripted），
+或者同一病例跑过多次，就分不清哪份草稿对应哪次运行。
+
+### 尝试
+
+- `review.py` 的 `create_review()` 新增 `provenance` 参数，原样写入记录；缺省为 `{}`，
+  老记录不需要迁移。
+- CLI `_draft_provenance()` 从 `AgentResult` 组装：`source`（agent_session/agent_run）、
+  `session_id`（只有 `--events` 才有）、`planner`、`model`、`version`、逐步
+  `{step, action, tool, ok, summary}`、`fact_keys`、`trace_path`。
+- `/pilot/{review_id}` 新增“草稿来源”卡片：会话 id、模型/planner/版本、工具步骤、
+  事实键、trace，并附重放命令；无 provenance 时明说“0.19.0 之前的记录，没有来源字段”。
+- 测试：`test_review.py` 两条（落盘/缺省）、`test_pilot_ui.py` 两条（有来源/无来源）、
+  `test_cli.py` 一条走真实 `agent run --events --out --review`，断言
+  `provenance["session_id"]` 等于磁盘上的会话目录名。
+
+### 结果
+
+- 全量 **472 passed, 2 skipped**；`ruff check src tests scripts` 通过。
+- 新增 5 条测试；CLI 端到端用例确认 session id、planner、`imaging.measure` 与事实键
+  都进了 `review.json`。
+
+### 取舍
+
+- **只存要点，不存整份事件**：`provenance.steps` 只保留 step/action/tool/ok/summary(120 字)，
+  完整轨迹仍在会话目录里由 `agent replay` 读；`review.json` 不该膨胀成第二份日志。
+- **不做“来源推断”**：老记录没有字段就是没有，不按 `trace_path` 反猜会话；错标来源比
+  没有来源更糟。
+- **不复用 `AgentController` 的 snapshot**：snapshot 是“恢复到哪一步”的机器状态，
+  provenance 是“给复核者看的摘要”，生命周期和读者都不同。
+
+### 面试一句
+
+> 复核台原来只说“模型是 mock”，说不清是哪次运行。我把会话 id、planner、工具步骤和
+> 事实键写进草稿记录，详情页一键给出重放命令——从“AI 写了什么”到“它是怎么写的”，
+> 中间不再靠人记忆。
+
+### 下一步
+
+- SSE：`events/*.json` 已是增量文件，可 tail 出来实时推 step；
+- P2：`AgentDelegateAction` + 父/子 controller 的最小委托闭环；
+- 简历：等 P1/P2 收口后再统一改口径（当前简历里的 392 tests 需改为 472）。

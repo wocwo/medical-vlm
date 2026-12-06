@@ -43,6 +43,30 @@ def test_create_review_writes_draft_and_record(tmp_path: Path):
     assert loaded["facts"][0]["key"] == "measure"
 
 
+def test_create_review_records_draft_provenance(tmp_path: Path):
+    record = create_review(
+        tmp_path,
+        report="Findings: clear.",
+        image="demo.png",
+        prompt="Report this.",
+        model="mock",
+        profile="local",
+        provenance={
+            "source": "agent_session",
+            "session_id": "sess-abc",
+            "planner": "rule",
+            "steps": [{"step": 1, "action": "tool", "tool": "imaging.quality", "ok": True}],
+        },
+    )
+    assert record["provenance"]["session_id"] == "sess-abc"
+    assert load_review(tmp_path)["provenance"]["planner"] == "rule"
+
+
+def test_create_review_defaults_provenance_to_empty(tmp_path: Path):
+    record = _draft(tmp_path)
+    assert record["provenance"] == {}
+
+
 def test_create_review_refuses_existing_record(tmp_path: Path):
     _draft(tmp_path)
     with pytest.raises(ReviewError, match="已存在"):

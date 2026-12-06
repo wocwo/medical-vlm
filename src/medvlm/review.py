@@ -60,8 +60,13 @@ def create_review(
     facts: list[dict[str, Any]] | None = None,
     verification: dict[str, Any] | None = None,
     safe_mode: bool = False,
+    provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """写入 ``draft.md`` 与 ``review.json``，状态为等待复核。"""
+    """写入 ``draft.md`` 与 ``review.json``，状态为等待复核。
+
+    ``provenance`` 记录草稿从哪来：会话 id、planner、工具步骤、事实键。
+    复核台要能回答"这份诊断是谁、用什么工具、在什么会话里生成的"。
+    """
 
     directory = Path(out_dir)
     review_path = directory / REVIEW_FILE
@@ -99,6 +104,7 @@ def create_review(
         "facts": facts or [],
         "verification": verification,
         "safe_mode": safe_mode,
+        "provenance": provenance or {},
     }
     _write_json(review_path, record)
     return record

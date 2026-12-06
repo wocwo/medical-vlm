@@ -106,6 +106,52 @@ def _simulated_review_card(
     )
 
 
+def _provenance_card(record: dict[str, Any]) -> str:
+    """草稿来源：会话、planner、工具步骤、事实键。没有记录就直说没有。"""
+
+    provenance = record.get("provenance") or {}
+    if not provenance:
+        return (
+            '<div class="card"><h2>草稿来源</h2>'
+            f'<p>这条记录没有来源字段（0.19.0 之前的记录）· '
+            f'模型 {_e(record.get("model") or "-")} · '
+            f'配置 {_e(record.get("profile") or "-")}</p>'
+            f'<p class="meta">trace：{_e(record.get("trace_path") or "-")}</p></div>'
+        )
+
+    session_id = provenance.get("session_id")
+    if session_id:
+        source = f"Agent 会话 <code>{_e(session_id)}</code>"
+        replay = (
+            f'<p class="meta">重放：<code>python -m medvlm agent replay '
+            f'--session {_e(session_id)} --events data/workflow/agent_sessions</code></p>'
+        )
+    else:
+        source = "Agent 单次运行（未开事件会话）"
+        replay = ""
+
+    rows = "".join(
+        f'<li>#{_e(step.get("step"))} {_e(step.get("action"))}'
+        + (f' <code>{_e(step.get("tool"))}</code>' if step.get("tool") else "")
+        + (" 完成" if step.get("ok") is True else " 失败" if step.get("ok") is False else "")
+        + f' — {_e(step.get("summary") or "")}</li>'
+        for step in (provenance.get("steps") or [])
+    )
+    fact_keys = "、".join(str(key) for key in (provenance.get("fact_keys") or [])) or "-"
+    return (
+        '<div class="card"><h2>草稿来源</h2>'
+        f"<p><b>来源</b> {source}</p>"
+        f"<p><b>模型</b> {_e(provenance.get('model') or record.get('model') or '-')} · "
+        f"<b>planner</b> {_e(provenance.get('planner') or '-')} · "
+        f"<b>版本</b> {_e(provenance.get('version') or '-')}</p>"
+        + replay
+        + (f"<ol>{rows}</ol>" if rows else "")
+        + f'<p class="meta">工具事实键：{_e(fact_keys)} · '
+        f'trace：{_e(provenance.get("trace_path") or record.get("trace_path") or "-")}</p>'
+        + "</div>"
+    )
+
+
 def _page(title: str, body: str) -> str:
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -274,6 +320,7 @@ def create_pilot_router(
             [
                 "</div></div>",
                 _simulated_review_card(review_id, simulated, error=sim_error),
+                _provenance_card(record),
                 '<div class="card"><h2>工具事实 / 校验</h2>',
                 f"<pre>{_e(facts)}</pre>",
                 f"<pre>{_e(verification)}</pre>",

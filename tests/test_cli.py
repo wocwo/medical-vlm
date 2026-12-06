@@ -183,6 +183,44 @@ def test_agent_event_session_writes_replayable_events(tmp_path: Path, capsys):
     assert (session_dirs[0] / "state.json").exists()
 
 
+def test_agent_review_records_session_and_tools(tmp_path: Path, capsys):
+    out_dir = tmp_path / "case"
+    sessions = tmp_path / "sessions"
+    code = main(
+        [
+            "agent",
+            "run",
+            "--mock",
+            "--no-rag",
+            "--image",
+            str(SAMPLE_IMAGE),
+            "--prompt",
+            "这张 CT 有没有出血？",
+            "--planner",
+            "rule",
+            "--events",
+            str(sessions),
+            "--auto-confirm",
+            "--out",
+            str(out_dir),
+            "--review",
+            "--json",
+        ]
+    )
+    assert code == 0
+    capsys.readouterr()
+    review = json.loads((out_dir / "review.json").read_text(encoding="utf-8"))
+    provenance = review["provenance"]
+    session_id = next(path.name for path in sessions.iterdir() if path.is_dir())
+    assert provenance["session_id"] == session_id
+    assert provenance["planner"] == "rule"
+    assert provenance["source"] == "agent_session"
+    assert provenance["model"]
+    tools = [step["tool"] for step in provenance["steps"] if step.get("tool")]
+    assert "imaging.measure" in tools
+    assert provenance["fact_keys"]
+
+
 def test_agent_hybrid_profile_requires_api_config(capsys):
     with pytest.raises(SystemExit) as excinfo:
         main(

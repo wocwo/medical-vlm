@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "medvlm"
-version = "0.18.0"
+version = "0.19.0"
 description = "医学影像视觉语言模型的检索增强诊断服务（研究原型，非医疗器械）"
 readme = "README.md"
 requires-python = ">=3.10"
