@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-492%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-500%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -28,7 +28,7 @@
 - **指南 PDF 页级导入**：manifest + PyMuPDF 清洗/分页/chunk，保留 `doc_id/page/section/version/license`；引用显示到 `p.N`，不再只给文档名。中国 2018 PE 指南已实际导入为 113 chunks，20 条页面级 query 的 Hit@4=1.000。
 - **多 Agent 路由 + 专用影像工具**：规则路由到预问诊/知识/影像/复核；质量、ROI、HU、高密度候选四个只读影像工具，13 条路由回归 13/13。
 - **安全闸门**：输入 PII 脱敏、提示注入拦截、B0–B4 分级；输出拦截具体剂量/手术化疗指令/确定性诊断，事件写 `safety_audit.jsonl`。
-- **可运行的证据，不是概念图**：`492 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **可运行的证据，不是概念图**：`500 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
 - **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
@@ -163,11 +163,12 @@ curl -s localhost:8080/clinic/route -H 'Content-Type: application/json' \
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 492 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 500 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
 # 打开 http://localhost:8080/clinic 医院工作台，或 /pilot 复核队列
+# 前端工作台：cd web && pnpm install && pnpm build，然后访问 /app/
 ```
 
 > 想按步骤试用：见 [docs/TRY-IT.md](docs/TRY-IT.md)（六条主路径、18 道测试题，以及一键自检
@@ -189,6 +190,47 @@ curl -s localhost:8080/diagnose/json \
 
 > Windows 提示：控制台默认 GBK 会让中文日志显示为乱码，可先执行 `chcp 65001`，
 > 或设置 `set PYTHONUTF8=1`。这只影响显示，不影响功能。
+
+## React 工作台（0.27.0）
+
+旧页面（`/clinic`、`/pilot`）是服务端渲染的单文件页面，功能齐但挤在一个长页里。0.27.0 起多了一个
+独立前端 `web/`（Vite + React + TypeScript），挂在 **`/app/`**，按工作流拆成六个页面：
+
+| 页面 | 地址 | 做的事 |
+| --- | --- | --- |
+| 概览 | `/app/#/` | 健康状态、复核队列、最近会话、五个入口 |
+| 预问诊 | `/app/#/preconsult` | 多轮问诊、结构化症状、红旗与分流级别 |
+| 知识助手 | `/app/#/assistant` | 带页码引用的指南问答 |
+| 影像工具 | `/app/#/imaging` | 上传影像，跑质量检查或网格测量，ROI 表格 |
+| Agent 会话 | `/app/#/agent` | 上传图 + 问题，看每一步工具调用与轨迹 |
+| 复核队列 | `/app/#/reviews` | 待复核/已通过/已驳回，点进详情批准或驳回 |
+
+复核详情里保留了草稿来源（会话 id、planner、工具步骤）——也就是 `/pilot` 里那张“草稿从哪来”的卡片。
+
+构建与运行：
+
+```bash
+cd web
+pnpm install          # 需要 Node 20+，pnpm 10+
+pnpm build            # 产物在 web/dist，服务启动时自动挂到 /app
+cd ..
+python -m medvlm serve --mock --port 8080
+# 打开 http://localhost:8080/app/
+```
+
+开发模式（热更新，`/clinic`、`/api`、`/health` 代理到 8080）：
+
+```bash
+cd web && pnpm dev    # 打开 http://localhost:5173/app/
+```
+
+两个实现细节：
+
+- 路由用 **HashRouter**：地址形如 `/app/#/agent`，服务端只需要托管一个 `index.html`，不用为前端路由加 catch-all。
+- `web/dist` 不入库（见 `.gitignore`）。没有构建产物时 `/app` 不挂载，旧页面照常可用；`python -m pytest` 也不依赖前端。
+
+复核的决定现在有两条入口，写的是同一份事实：旧页面表单 POST，和新页面的 `POST /api/reviews/{id}/decision`；
+后者会同步写 `review.json`、SQLite 和 Agent 事件流（0.22.0 起的 `/pilot` 回灌逻辑复用同一段代码）。
 
 ## 本机已实测（4 GB 显存笔记本）
 
@@ -625,7 +667,7 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 492 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 500 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
 **限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
@@ -742,7 +784,7 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 [PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
 
 **验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
-空 reviewer/重复复核/越界影像/状态筛选）；全量 **492 passed / 2 skipped**。
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **500 passed / 2 skipped**。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 

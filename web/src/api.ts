@@ -1,0 +1,309 @@
+/** 与 medvlm 服务端交互的最小封装；所有请求都走同源。 */
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = "ApiError";
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init);
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!response.ok) {
+    const detail =
+      data && typeof data === "object" && "detail" in data
+        ? String((data as { detail: unknown }).detail)
+        : `HTTP ${response.status}`;
+    throw new ApiError(response.status, detail);
+  }
+  return data as T;
+}
+
+function jsonBody(body: unknown): RequestInit {
+  return {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+}
+
+export interface Health {
+  status: string;
+  ready: boolean;
+  version: string;
+  model: string;
+  rag_enabled: boolean;
+  knowledge_base?: {
+    documents?: number;
+    dimension?: number;
+    embedder?: string;
+    index_dir?: string;
+  };
+}
+
+export interface RouteInfo {
+  route: string;
+  confidence: number;
+  reason: string;
+  safety_level: string;
+  signals: string[];
+}
+
+export interface SafetyInfo {
+  level: string;
+  flags: string[];
+  blocked: boolean;
+  reasons: string[];
+  redacted_text?: string;
+}
+
+export interface StructuredSymptoms {
+  chief_complaint?: string;
+  symptoms?: string[];
+  duration?: string;
+  red_flags?: string[];
+  missing?: string[];
+  summary?: string;
+}
+
+export interface PreconsultReply {
+  reply: string;
+  structured: StructuredSymptoms;
+  citations: Citation[];
+  red_flags: string[];
+  disclaimer: string;
+  route: RouteInfo;
+  safety: SafetyInfo;
+}
+
+export interface Citation {
+  label: string;
+  id: string;
+  title: string;
+  source: string;
+  score: number;
+  excerpt: string;
+  page?: number | null;
+  section?: string;
+  version?: string;
+}
+
+export interface AssistantReply {
+  answer: string;
+  citations: Citation[];
+  disclaimer: string;
+  route: RouteInfo;
+  safety: SafetyInfo;
+  blocked?: boolean;
+}
+
+export interface Roi {
+  roi: string;
+  mean_hu: number;
+  p95_hu: number;
+  max_hu: number;
+  high_area_mm2: number;
+}
+
+export interface ImagingTool {
+  name: string;
+  ok: boolean;
+  source?: string;
+  action?: string;
+  reasons?: string[];
+  metrics?: Record<string, number>;
+  grid?: number;
+  rois?: Roi[];
+  grounded?: { high_density: boolean; max_hu: number };
+}
+
+export interface ImagingReply {
+  route: RouteInfo;
+  tool: ImagingTool;
+}
+
+export interface Check {
+  name: string;
+  status: string;
+  severity: string;
+  details: string[];
+}
+
+export interface Verification {
+  passed: boolean;
+  reason: string;
+  checks: Check[];
+}
+
+export interface TrajectoryAction {
+  action: string;
+  tool: string | null;
+  arguments: Record<string, unknown>;
+  reason: string;
+  phase: string;
+}
+
+export interface TrajectoryObservation {
+  tool: string;
+  ok: boolean;
+  summary: string;
+  error: string | null;
+  latency_ms: number;
+  facts: string[];
+  data_keys: string[];
+}
+
+export interface TrajectoryStep {
+  index: number;
+  action_event_id: number;
+  action: TrajectoryAction;
+  observation: TrajectoryObservation | null;
+  confirmed: boolean;
+  rejected: boolean;
+}
+
+export interface Trajectory {
+  session_id: string;
+  state: string;
+  status: string;
+  event_count: number;
+  ok: boolean;
+  problems: string[];
+  steps: TrajectoryStep[];
+}
+
+export interface AgentSessionRow {
+  session_id: string;
+  state: string;
+  status: string;
+  steps: number;
+  events: number;
+  ok: boolean;
+}
+
+export interface ReviewRow {
+  review_id: string;
+  case_id: string;
+  group_name: string | null;
+  expected_action: string | null;
+  status: string;
+  decision: string | null;
+  reviewer: string | null;
+  note: string;
+  model: string | null;
+  profile: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+  latency_ms: number | null;
+  verifier_passed: number | null;
+  safe_mode: number | null;
+  result_path: string | null;
+  trace_path: string | null;
+}
+
+export interface ReviewDetail {
+  row: ReviewRow;
+  record: {
+    review_id: string;
+    status: string;
+    model: string | null;
+    profile: string | null;
+    prompt: string | null;
+    report: string;
+    final_report: string;
+    created_at: string;
+    reviewed_at: string | null;
+    reviewer: string | null;
+    note: string | null;
+    verification: Verification | Record<string, never>;
+    provenance: {
+      source?: string;
+      session_id?: string;
+      planner?: string;
+      model?: string;
+      version?: string;
+      steps?: Array<{ step: number; action: string; tool: string | null; ok: boolean; summary: string }>;
+      fact_keys?: string[];
+      trace_path?: string | null;
+    };
+    facts: Array<{ key?: string; kind?: string; summary?: string; data?: unknown; source?: string }>;
+    safe_mode: boolean;
+    image_name: string;
+  };
+  simulated: Record<string, unknown> | null;
+}
+
+export const api = {
+  health: () => request<Health>("/health"),
+
+  route: (text: string, options: { hasImage?: boolean; hasReport?: boolean } = {}) =>
+    request<{ route: RouteInfo; safety: SafetyInfo }>(
+      "/clinic/route",
+      jsonBody({ text, has_image: options.hasImage ?? false, has_report: options.hasReport ?? false }),
+    ),
+
+  preconsult: (messages: Array<{ role: string; content: string }>) =>
+    request<PreconsultReply>("/clinic/preconsult", jsonBody({ messages })),
+
+  assistant: (question: string) =>
+    request<AssistantReply>("/clinic/assistant", jsonBody({ question })),
+
+  imaging: (file: File, tool: string, grid = 3) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("tool", tool);
+    form.append("grid", String(grid));
+    return request<ImagingReply>("/clinic/imaging", { method: "POST", body: form });
+  },
+
+  runAgent: (file: File, question: string, planner = "rule") => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("question", question);
+    form.append("planner", planner);
+    return request<{ session_id: string; status: string }>("/clinic/agent", {
+      method: "POST",
+      body: form,
+    }).then(async (started) => {
+      const detail = await api.agentSession(started.session_id);
+      return { ...started, trajectory: detail.trajectory };
+    });
+  },
+
+  agentSessions: (limit = 20) =>
+    request<{ sessions: AgentSessionRow[] }>(`/clinic/agent/sessions?limit=${limit}`),
+
+  agentSession: (sessionId: string) =>
+    request<{ trajectory: Trajectory }>(`/clinic/agent/sessions/${encodeURIComponent(sessionId)}`),
+
+  reviews: (status?: string) =>
+    request<{ reviews: ReviewRow[]; stats: Record<string, number>; statuses: string[] }>(
+      status ? `/api/reviews?status=${encodeURIComponent(status)}` : "/api/reviews",
+    ),
+
+  review: (reviewId: string) =>
+    request<ReviewDetail>(`/api/reviews/${encodeURIComponent(reviewId)}`),
+
+  decide: (
+    reviewId: string,
+    payload: { action: "approve" | "reject"; reviewer: string; note: string; edited_report: string },
+  ) =>
+    request<{ review_id: string; status: string }>(
+      `/api/reviews/${encodeURIComponent(reviewId)}/decision`,
+      jsonBody(payload),
+    ),
+
+  reviewImageUrl: (reviewId: string) => `/api/reviews/${encodeURIComponent(reviewId)}/image`,
+};

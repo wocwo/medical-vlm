@@ -52,6 +52,11 @@ checkpoints/
 *.bin
 *.safetensors
 runs/
+
+# 前端工程（/app 的构建产物由 web/ 生成，不入库）
+web/node_modules/
+web/dist/
+.pnpm-store/
 wandb/
 
 # 环境配置
@@ -67,3 +72,4 @@ data/guidelines/*.pdf
 data/guidelines/*.PDF
 data/guidelines/*.html
 data/guidelines/kb.jsonl
+web/*.tsbuildinfo

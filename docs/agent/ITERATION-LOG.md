@@ -2607,3 +2607,44 @@ JS 里写 `'\n'` 时被 Python 先解释成真实换行，于是 `steps.join('` 
 把临床页脚本当契约测（没装 node 自动跳过）；全量 492 passed / 2 skipped。
 
 **面试一句**：前端"全都没反应"这类现象，先怀疑一个语法错误把整段脚本带崩，而不是逐个按钮查事件。
+
+## 2026-12-07 / 0.27.0 / React 工作台：把六个功能拆成六个页面
+
+### 背景
+
+试用反馈三个问题：不像产品、按钮点了没反应、所有功能挤在一个长页里。其中“按钮没反应”是真实 bug
+（0.26.1 已修：页面脚本里的 `\n` 被 Python f-string 解释成真实换行，整段 JS 解析失败）。
+
+### 尝试
+
+- 方案 A 拆页面 + 视觉打磨；方案 B 只拆页面；方案 C 只做视觉；方案 D 换 SPA 框架重做。
+- 用户选 D，接受“从零构建、不再单文件可跑”的代价。
+- 技术栈：Vite 7 + React 19 + TypeScript + react-router-dom 7，HashRouter，不引 UI 库。
+- 旧页面 `/clinic`、`/pilot` 保留（492 条测试依赖它们），SPA 挂在 `/app`，两者共用后端事实。
+- `/pilot` 只有服务端渲染表单，SPA 需要 JSON，于是补了 `/api/reviews/*` 四个端点。
+
+### 结果
+
+- `web/` 工程：9 个页面/组件文件 + 设计令牌样式，`tsc --noEmit` 与 `vite build` 通过（JS 290.95 kB / gzip 92.41 kB）。
+- `src/medvlm/server/pilot.py` 新增 `create_pilot_api()`：列表、详情、影像、决定；状态码与 HTML 版一致（404/409/400/403）。
+- `src/medvlm/server/app.py` 挂 `/app` 静态目录，`/app` 307 到 `/app/`。
+- 新增 `tests/test_pilot_api.py` 10 条；全量 502 收集 / 500 passed / 2 skipped。
+- 构建踩坑：pnpm 11 拦截 esbuild 构建脚本导致 `rollup` 解析失败，`--node-linker=hoisted` 解决；
+  esbuild 的 `spawn EPERM` 是沙箱管道限制，需要一次 full-access 构建。
+
+### 取舍
+
+- 不做 SSR/Next：这是单机 demo，构建越薄越好。
+- 不引 Ant Design / MUI：页面只有六种交互，手写组件 20 kB 不到，省掉主题覆盖。
+- 不删旧页面：它们是无构建的兜底，也是 `tests/test_pilot_ui.py` 的被测对象。
+- `dist` 不入库：每次 `pnpm build` 现生成，避免二进制差异污染 diff。
+
+### 面试一句
+
+> 把服务端渲染的单页工作台拆成 React SPA，复用同一套 JSON 接口与事件事实，旧页面保留为无构建兜底。
+
+### 下一步
+
+- Web 端加载态与错误重试的统一处理；SSE 页面接入（现在只在 Agent 页留了轮询）。
+- 前端 e2e（Playwright）挑三条主路径。
+- P2 遗留：planner token/成本记账。

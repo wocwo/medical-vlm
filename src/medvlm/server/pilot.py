@@ -16,6 +16,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from pydantic import BaseModel
 
 from medvlm.agent.events import EventSource, EventStore, EventType
 from medvlm.config import Settings
@@ -447,4 +448,156 @@ def create_pilot_router(
     return router
 
 
-__all__ = ["create_pilot_router"]
+class ReviewDecision(BaseModel):
+    """SPA 提交的复核决定；字段与 HTML 表单保持一致。"""
+
+    action: str
+    reviewer: str = ""
+    note: str = ""
+    edited_report: str = ""
+
+
+def _public_row(row: dict[str, Any]) -> dict[str, Any]:
+    """给前端用的行数据；不暴露本地绝对路径。"""
+
+    hidden = {"out_dir"}
+    return {key: value for key, value in row.items() if key not in hidden}
+
+
+def create_pilot_api(
+    settings: Settings, *, allowed_roots: tuple[Path, ...] | None = None
+) -> APIRouter:
+    """复核台的 JSON 接口，供 SPA 使用；与 HTML 版共用同一套 review.json / SQLite。"""
+
+    db_path = settings.workflow.review_db_path
+    roots = tuple(
+        Path(root).resolve() for root in (allowed_roots or (Path("data"), Path("reports")))
+    )
+    router = APIRouter(prefix="/api", tags=["pilot-api"])
+
+    def _store() -> ReviewStore:
+        return ReviewStore(db_path)
+
+    def _row(review_id: str) -> dict[str, Any]:
+        try:
+            with _store() as store:
+                return store.get(review_id)
+        except ReviewStoreError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _record(row: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return load_review(Path(row["out_dir"]))
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail=f"复核记录不可读：{exc}") from exc
+
+    def _image_path(record: dict[str, Any]) -> Path:
+        image = Path(str(record.get("image") or "")).resolve()
+        if not image.is_file() or image.suffix.lower() not in _IMAGE_SUFFIXES:
+            raise HTTPException(status_code=404, detail="找不到可显示的影像")
+        if roots and not any(image == root or root in image.parents for root in roots):
+            raise HTTPException(status_code=403, detail="影像不在 pilot 允许的数据目录内")
+        return image
+
+    @router.get("/reviews")
+    def list_reviews(
+        status: str | None = Query(None),
+        limit: int = Query(100, ge=1, le=500),
+    ) -> dict[str, Any]:
+        if status is not None and status not in _STATUSES:
+            raise HTTPException(status_code=400, detail=f"status 只能是 {list(_STATUSES)}")
+        with _store() as store:
+            rows = store.list(status=status, limit=limit)
+            stats = store.stats()
+        return {
+            "reviews": [_public_row(row) for row in rows],
+            "stats": stats,
+            "statuses": list(_STATUSES),
+        }
+
+    @router.get("/reviews/{review_id}")
+    def review_detail(review_id: str) -> dict[str, Any]:
+        row = _row(review_id)
+        record = _record(row)
+        try:
+            simulated = load_simulated_review(Path(row["out_dir"]))
+        except (OSError, ValueError):
+            simulated = None
+        return {
+            "row": _public_row(row),
+            "record": {
+                "review_id": record.get("review_id"),
+                "status": record.get("status"),
+                "model": record.get("model"),
+                "profile": record.get("profile"),
+                "prompt": record.get("prompt"),
+                "report": record.get("report") or "",
+                "final_report": record.get("final_report") or "",
+                "created_at": record.get("created_at"),
+                "reviewed_at": record.get("reviewed_at"),
+                "reviewer": record.get("reviewer"),
+                "note": record.get("note"),
+                "verification": record.get("verification") or {},
+                "provenance": record.get("provenance") or {},
+                "facts": record.get("facts") or [],
+                "safe_mode": bool(record.get("safe_mode")),
+                "image_name": Path(str(record.get("image") or "")).name,
+            },
+            "simulated": simulated,
+        }
+
+    @router.get("/reviews/{review_id}/image")
+    def review_image(review_id: str) -> FileResponse:
+        row = _row(review_id)
+        record = _record(row)
+        return FileResponse(_image_path(record))
+
+    @router.post("/reviews/{review_id}/decision")
+    def review_decision(review_id: str, payload: ReviewDecision) -> dict[str, Any]:
+        row = _row(review_id)
+        record = _record(row)
+        if record.get("status") != "awaiting_review":
+            raise HTTPException(
+                status_code=409,
+                detail=f"当前状态是 {record.get('status')}，不能重复复核",
+            )
+        reviewer = payload.reviewer.strip()
+        if not reviewer:
+            raise HTTPException(status_code=400, detail="复核人不能为空")
+        out_dir = Path(row["out_dir"])
+        try:
+            if payload.action == "approve":
+                report = payload.edited_report.strip() or None
+                record = approve_review(out_dir, reviewer=reviewer, note=payload.note, report=report)
+                new_status = "approved"
+            elif payload.action == "reject":
+                record = reject_review(out_dir, reviewer=reviewer, note=payload.note)
+                new_status = "rejected"
+            else:
+                raise HTTPException(status_code=400, detail="action 只能是 approve 或 reject")
+            with _store() as store:
+                store.decide(
+                    review_id,
+                    status=new_status,
+                    reviewer=reviewer,
+                    note=payload.note,
+                )
+            try:
+                _record_review_decision(
+                    settings,
+                    record,
+                    decision=payload.action,
+                    reviewer=reviewer,
+                    note=payload.note,
+                    review_id=review_id,
+                )
+            except (OSError, ValueError) as exc:
+                print(f"警告：复核决定未能写入 Agent 会话（{exc}）", file=sys.stderr)
+        except (ValueError, ReviewStoreError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"review_id": review_id, "status": new_status}
+
+    return router
+
+
+__all__ = ["create_pilot_api", "create_pilot_router"]

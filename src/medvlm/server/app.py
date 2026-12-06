@@ -17,11 +17,13 @@ import importlib.util
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from medvlm import __version__
@@ -44,7 +46,7 @@ from medvlm.schemas import (
     RAGQueryResponse,
 )
 from medvlm.server.clinic import create_clinic_router
-from medvlm.server.pilot import create_pilot_router
+from medvlm.server.pilot import create_pilot_api, create_pilot_router
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +109,16 @@ def create_app(
     app.state.startup_error = None
     # 复核台是独立于模型加载的本地页面，模型未就绪时也应能打开队列。
     app.include_router(create_pilot_router(settings))
+    app.include_router(create_pilot_api(settings))
     app.include_router(create_clinic_router(settings))
+
+    spa_dir = Path(__file__).resolve().parents[3] / "web" / "dist"
+    if spa_dir.is_dir():
+        app.mount("/app", StaticFiles(directory=spa_dir, html=True), name="spa")
+
+        @app.get("/app", include_in_schema=False)
+        async def spa_root() -> RedirectResponse:
+            return RedirectResponse("/app/", status_code=307)
 
     if settings.server.cors_origins:
         app.add_middleware(
