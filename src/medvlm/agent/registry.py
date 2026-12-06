@@ -36,6 +36,17 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return sorted(self._specs)
 
+    def subset(self, names: Iterable[str]) -> ToolRegistry:
+        """按名称取子集，给子会话用；名字必须都存在，避免“静默少一个工具”。"""
+
+        specs: list[ToolSpec] = []
+        for name in names:
+            spec = self._specs.get(name)
+            if spec is None:
+                raise KeyError(f"未知工具: {name}")
+            specs.append(spec)
+        return ToolRegistry(specs)
+
     def register(self, spec: ToolSpec) -> None:
         """注册一个工具；重复名称直接报错，避免 Planner 看到两个同名工具。"""
         if spec.name in self._specs:

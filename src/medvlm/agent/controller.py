@@ -24,8 +24,10 @@ from typing import Any
 from PIL import Image
 
 from medvlm.agent.actions import Action, Observation
-from medvlm.agent.budget import BudgetExceeded
+from medvlm.agent.budget import Budget, BudgetExceeded
+from medvlm.agent.delegate import DelegateError, DelegateOutcome, DelegateSpec
 from medvlm.agent.events import Event, EventSource, EventStore, EventType, new_session_id
+from medvlm.agent.planner import Planner, RulePlanner, ScriptedPlanner
 from medvlm.agent.runtime import AgentRuntime, RuntimeSession, StepOutcome
 from medvlm.agent.types import AgentResult, Decision, Fact, Phase, StepRecord, ToolResult
 
@@ -75,11 +77,13 @@ class AgentController:
         *,
         session_id: str | None = None,
         confirmation_mode: bool = False,
+        allow_delegate: bool = True,
     ) -> None:
         self.runtime = runtime
         self.store = store
         self.session_id = session_id or new_session_id()
         self.confirmation_mode = confirmation_mode
+        self.allow_delegate = allow_delegate
         self.session: RuntimeSession | None = None
         self._state = ControllerState.RUNNING
         self._pending_decision: Decision | None = None
@@ -95,6 +99,7 @@ class AgentController:
         *,
         modality: str | None = None,
         request_id: str | None = None,
+        parent_session: str | None = None,
     ) -> AgentController:
         if self.session is not None:
             raise RuntimeError("controller already started")
@@ -118,6 +123,7 @@ class AgentController:
                 "model": getattr(self.runtime.model, "name", "unknown"),
                 "planner": type(self.runtime.planner).__name__,
                 "confirmation_mode": self.confirmation_mode,
+                "parent_session": parent_session,
             },
         )
         self.save()
@@ -210,6 +216,7 @@ class AgentController:
             outcome = self.runtime.step(
                 session,
                 defer_finalize=self.confirmation_mode,
+                delegate=self._run_child if self.allow_delegate else None,
             )
         except BudgetExceeded as exc:
             self.runtime.fail(session, f"预算耗尽：{exc}", "budget_exceeded")
@@ -267,7 +274,11 @@ class AgentController:
             {"decision": "confirm", "tool": decision.tool},
             cause=self._pending_action_event_id,
         )
-        outcome = self.runtime.execute_decision(self.session, decision)  # type: ignore[arg-type]
+        outcome = self.runtime.execute_decision(
+            self.session,  # type: ignore[arg-type]
+            decision,
+            delegate=self._run_child if self.allow_delegate else None,
+        )
         if outcome.result is not None:
             self._record_observation(
                 outcome.result,
@@ -366,6 +377,91 @@ class AgentController:
         return self._state
 
     # ------------------------------------------------------------------ helpers
+    def _run_child(self, spec: DelegateSpec) -> DelegateOutcome:
+        """Run one bounded child session and hand back only its outcome.
+
+        The child gets its own session id, event directory, trace and budget;
+        it is **not** allowed to delegate again, so the depth is exactly one.
+        """
+
+        if self.session is None:
+            raise DelegateError("controller not started")
+        if not self.allow_delegate:
+            raise DelegateError("nested delegation is not allowed")
+
+        parent = self.runtime
+        registry = parent.registry
+        tools = tuple(spec.tools)
+        if tools:
+            missing = [name for name in tools if name not in registry.names()]
+            if missing:
+                raise DelegateError(f"未知子工具：{'、'.join(missing)}")
+            child_registry = registry.subset([*tools, "finalize"])
+            decisions = [
+                Decision(action="tool", tool=name, reason="委托脚本", phase=Phase.GATHER)
+                for name in tools
+            ]
+            decisions.append(
+                Decision(
+                    action="finalize",
+                    tool="finalize",
+                    reason="子任务结束",
+                    phase=Phase.REPORT,
+                )
+            )
+            child_planner: Planner = ScriptedPlanner(decisions)
+        else:
+            child_registry = registry.subset(registry.names())
+            child_planner = RulePlanner()
+
+        child_budget = Budget(
+            max_steps=max(1, min(spec.max_steps, parent.budget.max_steps)),
+            max_tool_calls=max(len(tools) + 2, parent.budget.max_per_tool, 2),
+            max_per_tool=parent.budget.max_per_tool,
+            max_wall_time_s=min(60.0, parent.budget.max_wall_time_s),
+        )
+        child_runtime = AgentRuntime(
+            parent.model,
+            parent.rag,
+            parent.settings,
+            planner=child_planner,
+            registry=child_registry,
+            budget=child_budget,
+            reporter=parent.reporter,
+        )
+        child_id = new_session_id("child")
+        child = AgentController(
+            child_runtime,
+            self.store,
+            session_id=child_id,
+            confirmation_mode=False,
+            allow_delegate=False,
+        )
+        child.start(
+            self.session.ctx.image,
+            spec.question or self.session.ctx.question,
+            parent_session=self.session_id,
+        )
+        started = time.perf_counter()
+        try:
+            result = child.run()
+            tool_calls = child.session.state.tool_calls if child.session else 0
+        finally:
+            child.save()
+            child.close()
+        latency_ms = (time.perf_counter() - started) * 1000
+        return DelegateOutcome(
+            child_session_id=child_id,
+            status=result.status,
+            report=result.report,
+            safe_mode=result.safe_mode,
+            steps=len(result.steps),
+            tool_calls=tool_calls,
+            latency_ms=latency_ms,
+            error=None if result.status in {"completed", "refused"} else result.status,
+            metadata={"label": spec.label} if spec.label else {},
+        )
+
     def _finish_from_runtime(self) -> None:
         status = self.session.state.status if self.session else "failed"  # type: ignore[union-attr]
         if status in {"completed", "refused", "budget_exceeded"}:

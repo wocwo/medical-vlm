@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image
 
 from medvlm.agent.budget import Budget, BudgetExceeded
+from medvlm.agent.delegate import DelegateOutcome, DelegateSpec
 from medvlm.agent.planner import Planner, RulePlanner
 from medvlm.agent.registry import ToolRegistry
 from medvlm.agent.state import AgentContext, AgentState
@@ -54,6 +56,10 @@ class StepOutcome:
     new_facts: list[str] = field(default_factory=list)
     terminal: bool = False
     requires_confirmation: bool = False
+
+
+#: 由 controller 注入：收一个子任务描述，跑完一个子会话，交回结果。
+DelegateRunner = Callable[[DelegateSpec], DelegateOutcome]
 
 
 class AgentRuntime:
@@ -209,12 +215,15 @@ class AgentRuntime:
         session: RuntimeSession,
         *,
         defer_finalize: bool = False,
+        delegate: DelegateRunner | None = None,
     ) -> StepOutcome:
         """Run exactly one planner decision.
 
         ``defer_finalize`` lets a controller pause before report synthesis and
         ask a human to confirm.  The controller can then call
         :meth:`execute_decision` with the returned decision.
+        ``delegate`` is the child-session runner; without it a ``delegate``
+        decision fails closed instead of silently doing nothing.
         """
         state = session.state
         trace = session.trace
@@ -233,7 +242,7 @@ class AgentRuntime:
         if (decision.action == "finalize" or decision.tool == "finalize") and defer_finalize:
             return StepOutcome(decision=decision, requires_confirmation=True)
 
-        outcome = self.execute_decision(session, decision)
+        outcome = self.execute_decision(session, decision, delegate=delegate)
         if outcome.terminal:
             return outcome
 
@@ -259,6 +268,8 @@ class AgentRuntime:
         self,
         session: RuntimeSession,
         decision: Decision,
+        *,
+        delegate: DelegateRunner | None = None,
     ) -> StepOutcome:
         """Execute an already-decided step (also used after human confirmation)."""
         state = session.state
@@ -274,7 +285,10 @@ class AgentRuntime:
             result = self._finalize(state, trace, decision)
             return StepOutcome(decision=decision, result=result, terminal=True)
 
-        result = self._execute_tool(state, decision, trace)
+        if decision.action == "delegate":
+            result = self._execute_delegate(state, decision, trace, delegate)
+        else:
+            result = self._execute_tool(state, decision, trace)
         new_facts = state.add_facts(result.facts, step=state.step)
         state.record_step(decision, result, new_facts, result.latency_ms)
         state.step += 1
@@ -355,6 +369,72 @@ class AgentRuntime:
         self._fallback(session.state, reason, status)
 
     # ------------------------------------------------------------------ 工具
+    def _execute_delegate(
+        self,
+        state: AgentState,
+        decision: Decision,
+        trace: TraceRecorder,
+        delegate: DelegateRunner | None,
+    ) -> ToolResult:
+        """把一次子任务交给 controller 起的子会话；父会话只收一条摘要事实。"""
+
+        started = time.perf_counter()
+        if delegate is None:
+            return ToolResult(
+                tool="delegate",
+                ok=False,
+                summary="当前运行时不支持委托（没有注入子会话执行器）",
+                error="delegate_unavailable",
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
+        if state.tool_calls >= self.budget.max_tool_calls:
+            raise BudgetExceeded("tool_calls", f"已达到工具调用上限 {self.budget.max_tool_calls}")
+        count = state.tool_counts.get("delegate", 0)
+        if count >= self.budget.max_per_tool:
+            return ToolResult(
+                tool="delegate",
+                ok=False,
+                summary=f"委托超过上限 {self.budget.max_per_tool} 次",
+                error="per_tool_limit",
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
+        state.tool_counts["delegate"] = count + 1
+        try:
+            spec = DelegateSpec.from_arguments(
+                decision.arguments,
+                fallback_question=state.ctx.question,
+            )
+            outcome = delegate(spec)
+        except Exception as exc:  # noqa: BLE001 - 子会话失败不能拖垮父会话
+            result = ToolResult(
+                tool="delegate",
+                ok=False,
+                summary=f"子会话失败：{type(exc).__name__}: {exc}",
+                error="delegate_failed",
+                latency_ms=(time.perf_counter() - started) * 1000,
+            )
+            trace.event("delegate", step=state.step, ok=False, error=result.error)
+            return result
+        fact = outcome.to_fact()
+        result = ToolResult(
+            tool="delegate",
+            ok=outcome.ok,
+            summary=outcome.summary(),
+            data=outcome.to_dict(),
+            error=outcome.error,
+            latency_ms=outcome.latency_ms or (time.perf_counter() - started) * 1000,
+            facts=[fact],
+        )
+        trace.event(
+            "delegate",
+            step=state.step,
+            ok=result.ok,
+            child_session_id=outcome.child_session_id,
+            status=outcome.status,
+            child_steps=outcome.steps,
+        )
+        return result
+
     def _execute_tool(
         self,
         state: AgentState,

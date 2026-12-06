@@ -2282,7 +2282,7 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 
 - SSE：`events/*.json` 已是增量文件，可 tail 出来实时推 step；
 - P2：`AgentDelegateAction` + 父/子 controller 的最小委托闭环；
-- 简历：等 P1/P2 收口后再统一改口径（当前简历里的 392 tests 需改为 472）。
+- 简历：等 P1/P2 收口后再统一改口径（当前简历里的 392 tests 需改为 478）。
 
 ## 41. 2026-12-06 / 0.20.0 / SSE：工作台边跑边看
 
@@ -2337,3 +2337,54 @@ Web 什么都不留——演示时被问“这次分析的轨迹在哪”，答�
 
 - P2：`AgentDelegateAction` + 父/子 controller 的最小委托闭环；
 - 简历：等 P1/P2 收口后统一改口径（当前简历里 392 tests 需改为 473，补 SSE 与事件流）； 
+
+## 42. 2026-12-06 / 0.21.0 / 委托：把局部返工交给一个有界子会话
+
+### 背景
+
+0.18.0 之后每一步都在同一个会话里。遇到“这里要重新量一次”“换个 ROI 再算”这类局部返工，
+要么让父 Planner 多跑几步（主轨迹被局部任务污染、预算被吃掉），要么在工具里偷偷写一段只有
+这个场景用的逻辑。OpenHands 用 `AgentDelegateAction` + 子 controller 处理同样的问题。
+
+### 尝试
+
+- `Decision.action` 增加 `"delegate"`，脚本 planner 可以写
+  `{"action": "delegate", "arguments": {"question": "只量一次右额叶", "tools": ["imaging.measure"]}}`；
+- `AgentController._run_child()`：子会话 `child-xxxx` 独立事件目录、独立 trace、独立预算，
+  `SESSION_STARTED.parent_session` 指向父会话；子 controller `allow_delegate=False`，深度恒为 1；
+- 子计划由 `tools` 生成（`ScriptedPlanner([tool…, finalize])`），传空则用 `RulePlanner`；
+- 子结果只回一条 `Fact(kind="delegate", key="delegate:child-xxxx")`：状态、步数、工具次数、
+  延迟、子报告前 2000 字；父上下文不被子会话每步塞满；
+- 子预算从父预算派生并封顶：步数 `min(spec.max_steps, 父步数)`、工具次数
+  `max(len(tools)+2, 父 max_per_tool, 2)`、墙钟 `min(60s, 父墙钟)`；
+- 失败路径明确：没有执行器 → `delegate_unavailable`；子工具不存在/子会话抛错 →
+  `delegate_failed`，父 observation 记错误且不产生事实；子预算耗尽由子会话自己收尾。
+
+### 结果
+
+- 新增 5 条测试（`tests/test_agent_delegate.py`）：子会话与单条事实、无执行器拒绝、
+  未知子工具不产生事实、父 `max_per_tool` 生效、子 controller 不能再次委托；
+- 全量 **478 passed, 2 skipped**；`ruff check src tests scripts` 通过；
+- 真实一次运行（`--planner scripted`）：父 `sess-ed568c6747d3` 两步（delegate → finalize），
+  子 `child-b2e21892f0fc` 两步（imaging.measure → finalize），
+  `agent replay --session child-b2e21892f0fc` 回输出「轨迹一致」；
+  父会话因为没有自己的 quality/measure 事实，`finalize` 仍走 `safe_mode`——这正是预期边界。
+
+### 取舍
+
+- **不做多 Agent 框架**：没有消息总线、角色编排、共享内存；委托就是“带独立审计轨迹的一次
+  函数调用”，父仍然是单 Planner、单事件流。
+- **不开放给 LLM Planner**：`policy.allowed_actions()` 与 `LLMPlanner` 的提示词不动，
+  避免 2B 模型把“委托”当成逃避收尾的出口；先用脚本/程序化 planner 证明控制流。
+- **只收摘要不收回执全文**：子报告截断到 2000 字，需要全文就去读子会话的事件目录。
+- **不嵌套**：子会话 `allow_delegate=False`，防止预算和延迟指数增长。
+
+### 面试一句
+
+> 我把“委托”做成了一次带独立审计轨迹的有界函数调用：子会话有自己的事件目录和预算，
+> 父会话只收一条摘要事实——所以它既能隔离局部返工，又不会把主轨迹和预算搅乱。
+
+### 下一步
+
+- 简历：392 tests → 478，补 SSE / 事件流 / 委托三段；
+- 可选：把 delegate 接进 `/clinic`（例如“重新测量后再出报告”按钮）。

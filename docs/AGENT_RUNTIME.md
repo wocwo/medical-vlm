@@ -158,6 +158,30 @@ with httpx.stream("GET", url) as response:
             print(line)
 ```
 
+## 委托（delegate）
+
+父会话可以把一个**有界子任务**交给子会话执行，子会话有独立的事件目录、trace 和预算：
+
+```json
+{"action": "delegate", "arguments": {"question": "只量一次右额叶", "tools": ["imaging.measure"], "label": "remeasure"}}
+```
+
+- 子会话 id 以 `child-` 开头，`SESSION_STARTED.parent_session` 指向父会话；
+- 子计划按 `tools` 顺序生成，末尾自动 `finalize`；`tools` 为空时用 `RulePlanner`；
+- 子结果以一条 `Fact(kind="delegate", key="delegate:child-xxxx")` 回到父上下文，含状态、
+  步数、工具次数、延迟与子报告（截断 2000 字）；
+- 子 controller 不允许再委托（深度恒为 1），子预算从父预算派生并封顶（墙钟 60 秒）；
+- 错误码：`delegate_unavailable`（没有执行器，例如直接调 `AgentRuntime`）、
+  `delegate_failed`（子工具不存在或子会话异常）；
+- 委托是补充：父会话仍需要自己的 `imaging.quality` / `imaging.measure` 事实，
+  否则 `finalize` 会走 `safe_mode`。
+
+```bash
+python -m medvlm agent run --mock --no-rag --image case.png \
+  --planner scripted --script delegate.json --events data/workflow/agent_sessions
+python -m medvlm agent replay --session child-xxxx --events data/workflow/agent_sessions
+```
+
 ## CLI
 
 ```bash
@@ -236,4 +260,4 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 473 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 478 passed / 2 skipped。

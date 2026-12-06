@@ -79,9 +79,13 @@ class ToolResult:
 
 @dataclass
 class Decision:
-    """Planner 的下一步：调用工具 / 生成报告 / 拒答。"""
+    """Planner 的下一步：调用工具 / 生成报告 / 拒答 / 委托子任务。
 
-    action: Literal["tool", "finalize", "refuse"]
+    ``delegate`` 是 P2 引入的第四个动作：父会话把一段有界子任务交给子会话，
+    子会话有自己的事件流、预算和 trace；父会话只拿回一条摘要事实。
+    """
+
+    action: Literal["tool", "finalize", "refuse", "delegate"]
     tool: str | None = None
     arguments: dict[str, Any] = field(default_factory=dict)
     reason: str = ""

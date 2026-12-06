@@ -6,6 +6,7 @@
 from medvlm.agent.actions import Action, Observation, Trajectory, build_trajectory, load_trajectory
 from medvlm.agent.budget import Budget, BudgetExceeded
 from medvlm.agent.controller import AgentController, ControllerState
+from medvlm.agent.delegate import DelegateError, DelegateOutcome, DelegateSpec
 from medvlm.agent.events import Event, EventSource, EventStore, EventType
 from medvlm.agent.llm_planner import LLMPlanner, PlannerUnavailable, parse_decision
 from medvlm.agent.planner import Planner, RulePlanner, ScriptedPlanner, parse_script
@@ -31,6 +32,9 @@ __all__ = [
     "Budget",
     "BudgetExceeded",
     "Decision",
+    "DelegateError",
+    "DelegateOutcome",
+    "DelegateSpec",
     "Fact",
     "LLMPlanner",
     "Observation",

@@ -155,6 +155,13 @@ def _decision_from_mapping(item: object) -> Decision:
         raise ValueError("arguments 必须是对象")
     if action == "refuse":
         return Decision(action="refuse", reason=str(item.get("reason") or "脚本指定拒答"), phase=Phase.REFUSED)
+    if action == "delegate":
+        return Decision(
+            action="delegate",
+            arguments=dict(arguments),
+            reason=str(item.get("reason") or "脚本指定委托"),
+            phase=Phase.GATHER,
+        )
     if action == "finalize":
         return Decision(
             action="finalize",
