@@ -1165,3 +1165,11 @@ tr.row-hot td {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.signed-by {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+

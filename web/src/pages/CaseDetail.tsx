@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { Button, Card, ErrorBox, KeyValue, Pill, Spinner, formatMs, formatTime, statusTone } from "../components/ui";
 import { PageHeader } from "../app/Layout";
+import { useAuth } from "../app/auth";
 
 const SEVERITY_TONE = { urgent: "bad", attention: "warn", ok: "ok" } as const;
 const CONFIDENCE_TONE: Record<string, "ok" | "warn" | "bad" | "info"> = {
@@ -23,7 +24,9 @@ export function CaseDetail() {
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [doctor, setDoctor] = useState("");
+  const { user } = useAuth();
+  const signer = user?.display_name || user?.username || "";
+
   const [impression, setImpression] = useState("");
   const [note, setNote] = useState("");
   const [saved, setSaved] = useState(false);
@@ -94,15 +97,15 @@ export function CaseDetail() {
   };
 
   const save = async () => {
-    if (!doctor.trim()) {
-      setError(new Error("请填写医生姓名或工号。"));
+    if (!impression.trim()) {
+      setError(new Error("请先写诊断意见。"));
       return;
     }
     setBusy(true);
     setError(null);
     try {
+      // 签名用登录账号，服务端会落库 doctor 字段；这里不再手填。
       const result = await api.assessCase(caseId, {
-        doctor: doctor.trim(),
         note,
         impression,
         status: "assessed",
@@ -326,17 +329,18 @@ export function CaseDetail() {
           )}
 
           <div className="split">
-            <Card title="你的诊断" description={row.doctor ? `上次由 ${row.doctor} 填写` : "填写后患者凭编号可看到状态变化"}>
+            <Card
+              title="你的诊断"
+              description={row.doctor ? `上次由 ${row.doctor} 填写` : "填写后患者凭编号可看到状态变化"}
+            >
               <div className="stack">
-                <label className="field">
-                  <span>医生姓名 / 工号</span>
-                  <input
-                    className="input"
-                    value={doctor || row.doctor}
-                    onChange={(event) => setDoctor(event.target.value)}
-                    placeholder="例如 dr-li"
-                  />
-                </label>
+                <div className="field">
+                  <span>签名</span>
+                  <div className="signed-by">
+                    <Pill tone="info">{signer || "未登录"}</Pill>
+                    <span className="muted small">以当前登录账号签署，会写入病例记录</span>
+                  </div>
+                </div>
                 <label className="field">
                   <span>诊断意见</span>
                   <textarea

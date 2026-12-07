@@ -8,9 +8,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from medvlm.auth import AuthStore
 from medvlm.config import Settings, WorkflowSettings
 from medvlm.review import create_review, load_review
 from medvlm.review_store import ReviewStore
+from medvlm.server.auth_api import create_auth_router
 from medvlm.server.pilot import create_pilot_api
 
 
@@ -139,3 +141,65 @@ def test_decision_requires_reviewer_and_known_action(tmp_path: Path) -> None:
     url = f"/api/reviews/{review_id}/decision"
     assert client.post(url, json={"action": "approve", "reviewer": " "}).status_code == 400
     assert client.post(url, json={"action": "sideways", "reviewer": "a"}).status_code == 400
+
+def _login_client(tmp_path: Path) -> tuple[TestClient, str]:
+    image = tmp_path / "case.png"
+    Image.new("RGB", (32, 32), "gray").save(image)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    record = create_review(
+        out_dir,
+        report="AI draft report",
+        image=str(image),
+        prompt="describe",
+        model="api-vlm:test",
+        profile="cloud",
+    )
+    db_path = tmp_path / "reviews.sqlite"
+    with ReviewStore(db_path) as store:
+        store.register(record, out_dir=out_dir, group="abnormal", latency_ms=1200)
+    settings = Settings(workflow=WorkflowSettings(review_db_path=db_path))
+    app = FastAPI()
+    app.state.settings = settings
+    app.include_router(create_auth_router(settings))
+    app.include_router(create_pilot_api(settings, allowed_roots=(tmp_path,)))
+    AuthStore.from_settings(settings).ensure_demo_users(settings)
+    return TestClient(app), str(record["review_id"])
+
+
+def _login(client: TestClient, username: str, password: str) -> dict[str, str]:
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['token']}"}
+
+
+def test_decision_uses_login_identity_when_reviewer_is_blank(tmp_path: Path) -> None:
+    client, review_id = _login_client(tmp_path)
+    headers = _login(client, "doctor", "doctor-demo")
+    response = client.post(
+        f"/api/reviews/{review_id}/decision",
+        json={"action": "approve", "reviewer": "", "note": "看过了"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    row = client.get("/api/reviews?status=approved", headers=headers).json()["reviews"][0]
+    assert row["reviewer"] == "doctor"
+
+
+def test_mine_filter_only_returns_my_decisions(tmp_path: Path) -> None:
+    client, review_id = _login_client(tmp_path)
+    doctor = _login(client, "doctor", "doctor-demo")
+    client.post(
+        f"/api/reviews/{review_id}/decision",
+        json={"action": "reject", "note": "证据不足"},
+        headers=doctor,
+    )
+    mine = client.get("/api/reviews?mine=1", headers=doctor).json()
+    assert [row["review_id"] for row in mine["reviews"]] == [review_id]
+
+    other = AuthStore.from_settings(client.app.state.settings).create_user(
+        "dr-li", "li-demo-1", role="doctor", display_name="李医生"
+    )
+    assert other.username == "dr-li"
+    other_headers = _login(client, "dr-li", "li-demo-1")
+    assert client.get("/api/reviews?mine=1", headers=other_headers).json()["reviews"] == []

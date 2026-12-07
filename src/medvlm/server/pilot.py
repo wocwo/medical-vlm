@@ -481,6 +481,8 @@ def create_pilot_api(
     router = APIRouter(prefix="/api", tags=["pilot-api"])
 
     def _store() -> ReviewStore:
+        if settings.storage.backend == "mysql":
+            return ReviewStore(conn=connect(settings, sqlite_path=db_path))
         return ReviewStore(db_path)
 
     def _row(review_id: str) -> dict[str, Any]:
@@ -507,6 +509,7 @@ def create_pilot_api(
     @router.get("/reviews")
     def list_reviews(
         status: str | None = Query(None),
+        mine: bool = Query(False),
         limit: int = Query(100, ge=1, le=500),
         user: User = Depends(require_doctor),
     ) -> dict[str, Any]:
@@ -515,6 +518,9 @@ def create_pilot_api(
         with _store() as store:
             rows = store.list(status=status, limit=limit)
             stats = store.stats()
+        if mine:
+            who = user.display_name or user.username
+            rows = [row for row in rows if (row.get("reviewer") or "") == who]
         return {
             "reviews": [_public_row(row) for row in rows],
             "stats": stats,
@@ -570,6 +576,9 @@ def create_pilot_api(
                 detail=f"当前状态是 {record.get('status')}，不能重复复核",
             )
         reviewer = payload.reviewer.strip()
+        if not reviewer and user.uid != 0:
+            # 登录后不再手填复核人：用当前账号的显示名，审计里仍然有 uid 可查。
+            reviewer = user.display_name or user.username
         if not reviewer:
             raise HTTPException(status_code=400, detail="复核人不能为空")
         out_dir = Path(row["out_dir"])

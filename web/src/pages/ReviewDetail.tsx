@@ -15,6 +15,7 @@ import {
   statusTone,
 } from "../components/ui";
 import { PageHeader } from "../app/Layout";
+import { useAuth } from "../app/auth";
 
 export function ReviewDetail() {
   const { reviewId = "" } = useParams();
@@ -22,7 +23,8 @@ export function ReviewDetail() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [reviewer, setReviewer] = useState("");
+  const { user } = useAuth();
+  const [reviewer, setReviewer] = useState(user?.display_name || user?.username || "");
   const [note, setNote] = useState("");
   const [draft, setDraft] = useState("");
 
@@ -44,10 +46,6 @@ export function ReviewDetail() {
   }, [reviewId]);
 
   const decide = async (action: "approve" | "reject") => {
-    if (!reviewer.trim()) {
-      setError(new Error("复核人不能为空"));
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -136,10 +134,10 @@ export function ReviewDetail() {
           {pending && (
             <Card title="作出复核决定">
               <div className="grid cols-2">
-                <Field label="复核人" hint="必填">
+                <Field label="复核人" hint="默认取登录账号，可改成带职称的写法">
                   <input
                     value={reviewer}
-                    placeholder="例如：张医生"
+                    placeholder={user?.username || "例如：张医生"}
                     onChange={(event) => setReviewer(event.target.value)}
                   />
                 </Field>

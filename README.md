@@ -500,6 +500,38 @@ Planner，下一轮带着“按复核意见重写：<原因>”重新收尾；�
 
 边界：`intake.py` 是规则分诊，不是诊断模型；所有输出都带 `not_diagnosis: true` 与免责声明。
 
+## 签名是登录账号，不是手填的名字（0.32.0）
+
+上一版登录只解决"谁能进来"，业务层还留着"手填医生姓名"。0.32.0 把身份落到动作上：
+
+- 病例诊断不再填医生字段：医生打开病例、写诊断意见、保存，落库的 `doctor` 就是登录账号；
+- 复核队列表格多一列「复核人」，并有「只看我处理的」筛选；
+- 复核批准/驳回时 `reviewer` 缺省取登录账号，仍可改成带职称的写法（例如"张医生 / 放射科"）。
+
+```powershell
+# 登录后拿令牌
+$login = curl.exe -s -X POST http://127.0.0.1:8080/api/auth/login ^
+  -H "Content-Type: application/json" ^
+  -d "{\"username\":\"doctor\",\"password\":\"doctor-demo\"}"
+
+# 复核时不再传 reviewer，服务端用账号名
+curl.exe -s -X POST http://127.0.0.1:8080/api/reviews/<review_id>/decision ^
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" ^
+  -d "{\"action\":\"approve\",\"note\":\"同意签发\"}"
+
+# 只看自己处理过的
+curl.exe -s "http://127.0.0.1:8080/api/reviews?mine=1" -H "Authorization: Bearer <token>"
+```
+
+**边界**：这是"签谁的名"，不是电子签名或资质核验；真实部署仍要接院内账号体系与 CA。
+
+MySQL 模式下旧队列需要搬一次家：
+
+```powershell
+python scripts/migrate_reviews_to_mysql.py --dsn "mysql://medvlm:medvlm-demo-2026@127.0.0.1:3307/medvlm"
+# 复制 11 条，已存在 0 条
+```
+
 ## 医生端只留一件事：按编号接诊（0.30.0）
 
 医生端的导航收敛为三项：工作台、患者病例、复核队列。影像测量、指南引用与 Agent 轨迹不再

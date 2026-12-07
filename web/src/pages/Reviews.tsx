@@ -13,6 +13,7 @@ const FILTERS: Array<{ value: string | undefined; label: string }> = [
 
 export function Reviews() {
   const [status, setStatus] = useState<string | undefined>("awaiting_review");
+  const [mine, setMine] = useState(false);
   const [rows, setRows] = useState<ReviewRow[] | null>(null);
   const [stats, setStats] = useState<Record<string, number>>({});
   const [error, setError] = useState<unknown>(null);
@@ -21,7 +22,7 @@ export function Reviews() {
     let alive = true;
     setRows(null);
     api
-      .reviews(status)
+      .reviews(status, mine)
       .then((data) => {
         if (!alive) return;
         setRows(data.reviews);
@@ -33,7 +34,7 @@ export function Reviews() {
     return () => {
       alive = false;
     };
-  }, [status]);
+  }, [status, mine]);
 
   return (
     <div className="stack">
@@ -52,6 +53,13 @@ export function Reviews() {
             {filter.label}
           </button>
         ))}
+        <button
+          className={`chip ${mine ? "active" : ""}`}
+          onClick={() => setMine((value) => !value)}
+          title="只看自己做出的决定"
+        >
+          只看我处理的
+        </button>
         <span className="muted">
           待 {stats.awaiting_review ?? 0} · 通过 {stats.approved ?? 0} · 驳回 {stats.rejected ?? 0}
         </span>
@@ -78,6 +86,7 @@ export function Reviews() {
                 <th>分组</th>
                 <th>模型</th>
                 <th>延迟</th>
+                <th>复核人</th>
                 <th>创建时间</th>
                 <th>状态</th>
                 <th />
@@ -90,6 +99,7 @@ export function Reviews() {
                   <td>{row.group_name ?? "—"}</td>
                   <td>{row.model ?? "—"}</td>
                   <td>{formatMs(row.latency_ms)}</td>
+                  <td className="muted">{row.reviewer || "—"}</td>
                   <td className="muted">{formatTime(row.created_at)}</td>
                   <td>
                     <Pill tone={statusTone(row.status)}>{row.status}</Pill>

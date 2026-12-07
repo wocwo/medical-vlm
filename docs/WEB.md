@@ -83,6 +83,12 @@ quality / not_diagnosis / disclaimer`。这段文字由 `src/medvlm/patient.py` 
 - 患者端的「我的记录」来自 `GET /clinic/patient/cases`（只返回本人），点编号重新打开分析。
 - 患者原片走 `GET /clinic/patient/cases/{id}/image`，医生原片仍走 `/api/cases/{id}/image`，两条路径分别校验归属与角色。
 
+## 身份落到动作（0.32.0）
+
+- 病例详情：诊断表单只有「诊断意见 / 备注」，签名取登录账号（`useAuth()` 的 `display_name || username`），保存时不再传 `doctor`，由服务端落库。
+- 复核队列：新增「只看我处理的」chip，请求带 `?mine=1`；表格新增「复核人」列。
+- 复核详情：`reviewer` 输入框默认填当前账号，可改成带职称写法；留空时服务端用账号名。
+
 ## 医生端工作流（0.30.0）
 
 医生端导航只有三项：**工作台 / 患者病例 / 复核队列**。原来的“知识助手、影像工具、Agent 会话”

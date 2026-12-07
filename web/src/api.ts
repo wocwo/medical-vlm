@@ -411,10 +411,15 @@ export const api = {
   agentSession: (sessionId: string) =>
     request<{ trajectory: Trajectory }>(`/clinic/agent/sessions/${encodeURIComponent(sessionId)}`),
 
-  reviews: (status?: string) =>
-    request<{ reviews: ReviewRow[]; stats: Record<string, number>; statuses: string[] }>(
-      status ? `/api/reviews?status=${encodeURIComponent(status)}` : "/api/reviews",
-    ),
+  reviews: (status?: string, mine = false) => {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (mine) params.set("mine", "1");
+    const query = params.toString();
+    return request<{ reviews: ReviewRow[]; stats: Record<string, number>; statuses: string[] }>(
+      query ? `/api/reviews?${query}` : "/api/reviews",
+    );
+  },
 
   review: (reviewId: string) =>
     request<ReviewDetail>(`/api/reviews/${encodeURIComponent(reviewId)}`),
@@ -466,7 +471,7 @@ export const api = {
 
   assessCase: (
     caseId: string,
-    payload: { doctor: string; note: string; impression: string; status?: string },
+    payload: { doctor?: string; note: string; impression: string; status?: string },
   ) =>
     request<{ case: CaseRow }>(
       `/api/cases/${encodeURIComponent(caseId)}/assessment`,
