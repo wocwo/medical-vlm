@@ -233,14 +233,14 @@ def create_case_router(settings: Settings) -> APIRouter:
         from medvlm.agent import RulePlanner
         from medvlm.agent.runtime import AgentRuntime
         from medvlm.factory import build_rag
-        from medvlm.models import create_model
+        from medvlm.models.reporter import create_reporter
 
         if planner != "rule":
             raise HTTPException(status_code=400, detail=f"暂不支持的 planner：{planner}")
         runtime = state.get("agent_runtime")
         if runtime is None:
             try:
-                model = create_model(settings.model)
+                model = create_reporter(settings)
             except Exception as exc:
                 raise HTTPException(status_code=503, detail=f"模型未就绪：{exc}") from exc
             try:

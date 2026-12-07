@@ -2820,3 +2820,36 @@ JS 里写 `'\n'` 时被 Python 先解释成真实换行，于是 `steps.join('` 
 ### 面试一句
 
 "登录不是加一个页面，是把审计字段从手填改成由会话推出——同一个改动能同时消掉'谁签的'和'队列该给谁看'两个问题。"
+
+## 52. 2026-12-07 / 0.33.0 / 云端视觉模型接进同一条链路
+
+### 背景
+
+0.32.0 之前所有演示都跑在 `mock` 上，本地 2B 在真实影像上会把"r2c3 有高密度"写成"CT 值均在 30–40 HU"。模型不是数据问题，是能力问题。
+
+### 尝试
+
+1. 本地 2B（4bit，RTX 3050 Ti 4 GB）：加载 37 s，单例 37–41 s，Agent 全链路 66 s；异常片漏报高密度。
+2. 云端 DashScope `qwen3-vl-plus`：同两张图 13.9 s / 12.9 s，会做事实到结论的翻译，但仍夹带"需结合定位线"这类不确定措辞，末句偶有截断，靠 `verify.py` 兜底。
+3. 服务端原来两处 `agent_runtime` 都直接 `create_model(settings.model)`，cloud 形态会加载 mock——新增 `models/reporter.py: create_reporter(settings)` 按 profile 选模型，`/clinic/agent` 与 `/api/cases/{id}/draft` 都改用它。
+
+### 结果
+
+- 云端单例 `verified=True`；`/clinic/agent/sessions/{id}` 轨迹 `completed`、`problems=[]`、5 步。
+- 全链路（登录 → 提交 → 草稿）7.1 s。
+- 新增 `tests/test_reporter.py` 3 条（cloud 选 API、mock 占位不干扰、local 不变）。
+
+### 取舍
+
+- 影像默认不出本机：`deployment.image_upload` 必须是 `allowed` 才允许发送，云端形态在发送前就检查。
+- key 只走 `.env`（已 gitignore），不写进仓库、不进日志。
+- 患者端仍不直接展示模型输出：云端报告是给医生看的草稿，患者看到的是规则化措辞。
+
+### 面试一句
+
+把"能不能换模型"变成配置问题：本地 2B、云端 qwen3-vl-plus、mock 三种形态共用一条 Agent 链路、一套校验、一份事件流，切换只动 `deployment.profile`。
+
+### 下一步
+
+- 让患者端的分析也能借用云端措辞（当前是规则模板）。
+- 在复核台展示模型名（`api-vlm:qwen3-vl-plus`），让"谁写的草稿"可追溯。

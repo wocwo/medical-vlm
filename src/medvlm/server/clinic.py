@@ -217,7 +217,7 @@ claim 级证据与人工签字。所有页面都是研究原型，不替代医�
 <div class="card"><h2>知识与评测概览</h2><p class="sub">数字来自仓库里的可复现实验，不是医院部署数据。</p>
 <div class="stats"><div class="stat"><b>{kb_label}</b><span>演示知识库（unreviewed）</span></div>
 <div class="stat"><b>12</b><span>种子检索 query · Hit@1=1.000</span></div>
-<div class="stat"><b>531</b><span>自动化测试</span></div>
+<div class="stat"><b>534</b><span>自动化测试</span></div>
 <div class="stat"><b>11</b><span>DeepSeek 模拟短评</span></div></div>
 <p class="hint">种子检索 100% 只说明 12 条自造 query 在 24 条种子上命中；不构成医学 benchmark。</p></div>
 
@@ -577,13 +577,13 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
         from medvlm.agent import RulePlanner
         from medvlm.agent.runtime import AgentRuntime
         from medvlm.factory import build_rag
-        from medvlm.models import create_model
+        from medvlm.models.reporter import create_reporter
 
         if planner != "rule":
             raise HTTPException(status_code=400, detail=f"暂不支持的 planner：{planner}")
         if state.get("runtime") is None:
             try:
-                model = create_model(settings.model)
+                model = create_reporter(settings)
             except Exception as exc:
                 raise HTTPException(status_code=503, detail=f"模型未就绪：{exc}") from exc
             try:
