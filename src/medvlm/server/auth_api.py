@@ -23,7 +23,8 @@ def _bearer_token(request: Request) -> str:
     header = request.headers.get("authorization") or ""
     if header.lower().startswith("bearer "):
         return header[7:].strip()
-    return ""
+    # <img> 标签带不了请求头，图片接口允许 ?token=…（同源短链路）
+    return (request.query_params.get("token") or "").strip()
 
 
 def current_user(request: Request) -> User:

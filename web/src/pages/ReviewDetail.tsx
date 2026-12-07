@@ -84,7 +84,7 @@ export function ReviewDetail() {
     );
   }
 
-  const { row, record, simulated } = detail;
+  const { row, record } = detail;
   const provenance = record.provenance ?? {};
   const checks = record.verification && "checks" in record.verification ? record.verification.checks : [];
   const passed = record.verification && "passed" in record.verification ? record.verification.passed : null;
@@ -246,12 +246,6 @@ export function ReviewDetail() {
               ))}
             </ul>
           </Card>
-
-          {simulated && (
-            <Card title="DeepSeek 模拟医生短评" description="合成评审，不构成临床验证">
-              <pre className="sim-review">{JSON.stringify(simulated, null, 2).slice(0, 1200)}</pre>
-            </Card>
-          )}
 
           <Card title="运行信息">
             <KeyValue

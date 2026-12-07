@@ -81,22 +81,8 @@ export default function App() {
                 </DoctorOnly>
               }
             />
-            <Route
-              path="preconsult"
-              element={
-                <DoctorOnly>
-                  <Preconsult />
-                </DoctorOnly>
-              }
-            />
-            <Route
-              path="assistant"
-              element={
-                <DoctorOnly>
-                  <Assistant />
-                </DoctorOnly>
-              }
-            />
+            <Route path="preconsult" element={<Preconsult />} />
+            <Route path="assistant" element={<Assistant />} />
             <Route
               path="imaging"
               element={

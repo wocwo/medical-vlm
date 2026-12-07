@@ -204,11 +204,14 @@ def create_app(
             )
             return JSONResponse(status_code=503, content=payload.model_dump())
         info = current.health()
+        model_name = info["model"]
+        if settings.deployment.profile in ("cloud", "hybrid") and settings.deployment.api_model:
+            model_name = f"api-vlm:{settings.deployment.api_model}"
         return HealthResponse(
             status="ok",
             ready=True,
             version=__version__,
-            model=info["model"],
+            model=model_name,
             rag_enabled=info["rag_enabled"],
             knowledge_base=info["knowledge_base"],
         )
