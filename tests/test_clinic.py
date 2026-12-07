@@ -79,9 +79,10 @@ def test_assistant_refuses_without_evidence() -> None:
     assert "没有检索到" in result["answer"]
 
 
-def test_low_score_is_not_cited() -> None:
-    result = ClinicEngine(FakeRag(score=0.2)).assistant("一个弱相关问题")
-    assert result["citations"] == []
+def test_low_score_keeps_at_most_the_best_hit() -> None:
+    # threshold filters noise; if nothing clears it, keep the single best hit
+    result = ClinicEngine(FakeRag(score=0.05)).assistant("test query")
+    assert len(result["citations"]) == 1
 
 
 def test_assistant_cites_evidence() -> None:

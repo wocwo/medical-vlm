@@ -387,9 +387,20 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
     audit_path = Path(settings.workflow.review_db_path).parent / "safety_audit.jsonl"
 
     def clinic_engine() -> ClinicEngine:
+        engine = state["engine"]
+        if engine is not None and getattr(engine, "rag", None) is None:
+            state["engine"] = None  # 上次打开失败（例如索引正在重建），重试一次
         if state["engine"] is None:
             try:
-                state["engine"] = ClinicEngine(RagEngine.open(settings.rag))
+                # 冷启动时索引可能正在重建，前几次打开会失败；等一会儿再试，别把失败缓存下来。
+                engine = None
+                for _ in range(4):
+                    try:
+                        engine = ClinicEngine(RagEngine.open(settings.rag))
+                        break
+                    except Exception:
+                        time.sleep(1.5)
+                state["engine"] = engine if engine is not None else ClinicEngine(None)
             except Exception:
                 # 索引/依赖没准备好时仍允许打开工作台；检索会显示“无依据”。
                 state["engine"] = ClinicEngine(None)
@@ -473,8 +484,20 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             raise HTTPException(status_code=400, detail="问题不能为空")
         decision = safety_gate.check_input(question)
         if decision.blocked:
-            raise blocked_error(decision)
-        result = clinic_engine().assistant(decision.redacted_text or question)
+            # 急症/红旗问句会被闸门直接挡下；但“挡下”不等于“没有依据可看”，
+            # 仍然给出指南里的相关段落，让用户知道该看哪一页。
+            blocked = blocked_error(decision)
+            evidence = clinic_engine().assistant(question)
+            detail = blocked.detail if isinstance(blocked.detail, dict) else {"message": str(blocked.detail)}
+            return {
+                **detail,
+                "citations": evidence.get("citations", []),
+                "disclaimer": evidence.get("disclaimer", ""),
+                "blocked": True,
+            }
+        # 检索只用本机索引，不往外发；这里用原问题而不是脱敏文本，
+        # 否则“肺栓塞怎么诊断”这类含病名的问题会被脱敏成空壳，检索直接落空。
+        result = clinic_engine().assistant(question)
         output = safety_gate.check_output(str(result.get("answer", "")))
         if output.blocked:
             result["answer"] = "这个回答涉及具体剂量/治疗指令，研究原型不输出；请由执业医师确认。"

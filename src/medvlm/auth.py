@@ -290,7 +290,7 @@ def _user(row: Any) -> User:
         username=str(row["username"]),
         role=str(row["role"]),
         display_name=str(row["display_name"] or ""),
-        patient_no=str((row["patient_no"] if "patient_no" in row.keys() else "") or ""),
+        patient_no=str((row["patient_no"] if "patient_no" in row.keys() else "") or ""),  # noqa: SIM118 - sqlite3.Row 的 in 是比值不是比键
     )
 
 

@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-MIN_CITATION_SCORE = 0.35
+MIN_CITATION_SCORE = 0.15
 
 DISCLAIMER = (
     "研究原型，不是医疗器械。预问诊只做症状整理与就医提示，不构成诊断或治疗建议；"
@@ -217,15 +217,43 @@ class ClinicEngine:
         return {"answer": answer, "citations": citations, "disclaimer": DISCLAIMER}
 
     def _citations(self, query: str, *, top_k: int = 3) -> list[dict[str, Any]]:
+        """检索证据。
+
+        策略：先取更宽的候选集，按分数降序；低于 ``MIN_CITATION_SCORE`` 的丢掉，
+        但只要有命中就至少保留一条（阈值用于“去噪”，不用于“一刀切”）；
+        同一文档同一页只留一条，最多 ``top_k`` 条。
+        """
         if self.rag is None or not query.strip():
             return []
-        try:
-            retrieve = getattr(self.rag, "retrieve_v2", None) or self.rag.retrieve
-            hits = retrieve(query, top_k=top_k)
-        except Exception:
+        hits = []
+        v2 = getattr(self.rag, "retrieve_v2", None)
+        attempts = [v2] if v2 is not None else []
+        attempts.append(self.rag.retrieve)
+        for retrieve in attempts:
+            try:
+                hits = retrieve(query, top_k=max(top_k * 2, 6)) or []
+            except Exception:
+                hits = []
+            if hits:
+                break
+        if not hits:
             return []
-        hits = [hit for hit in hits if float(getattr(hit, "score", 0.0) or 0.0) >= MIN_CITATION_SCORE]
-        return [_citation(hit, index + 1) for index, hit in enumerate(hits)]
+        ranked = sorted(hits, key=lambda hit: float(getattr(hit, "score", 0.0) or 0.0), reverse=True)
+        kept = [hit for hit in ranked if float(getattr(hit, "score", 0.0) or 0.0) >= MIN_CITATION_SCORE]
+        if not kept and ranked:
+            kept = ranked[:1]
+        unique = []
+        seen = set()
+        for hit in kept:
+            document = getattr(hit, "document", None)
+            key = (getattr(document, "title", ""), getattr(document, "page", None))
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(hit)
+            if len(unique) == top_k:
+                break
+        return [_citation(hit, index + 1) for index, hit in enumerate(unique)]
 
     @staticmethod
     def _summary(text: str, symptoms: list[str], duration: str, red_flags: list[str]) -> str:
