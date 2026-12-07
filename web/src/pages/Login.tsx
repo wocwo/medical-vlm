@@ -1,9 +1,13 @@
 import { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { Button, Card, Field } from "../components/ui";
 import { useAuth } from "../app/auth";
 
 type Mode = "login" | "register";
+
+const DEMO = [
+  { label: "患者演示", username: "patient", password: "patient-demo" },
+  { label: "医生演示", username: "doctor", password: "doctor-demo" },
+];
 
 export function Login() {
   const { status, user, login, register } = useAuth();
@@ -41,140 +45,135 @@ export function Login() {
         navigate(next.role === "patient" ? "/patient" : "/", { replace: true });
       }
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "登录失败");
+      setError(exc instanceof Error ? exc.message : "登录失败，请重试");
     } finally {
       setBusy(false);
     }
   };
 
+  const fillDemo = (demo: (typeof DEMO)[number]) => {
+    setMode("login");
+    setUsername(demo.username);
+    setPassword(demo.password);
+  };
+
   return (
-    <div className="login-page">
-      <div className="login-brand">
-        <div className="brand-mark">M</div>
-        <div>
-          <strong>MedVLM</strong>
-          <span>医学影像分析与复核</span>
-        </div>
+    <div className="login-shell">
+      <div className="login-aurora" aria-hidden="true">
+        <span className="blob blob-a" />
+        <span className="blob blob-b" />
+        <span className="blob blob-c" />
+        <span className="login-grid" />
       </div>
 
-      <Card
-        title={mode === "login" ? "登录" : "注册"}
-        description={
-          mode === "login"
-            ? "患者看自己的分析记录，医生按编号接诊。"
-            : "患者可直接注册；医生注册需要机构邀请码。"
-        }
-      >
-        <form onSubmit={submit} className="stack">
-          <Field label="用户名">
+      <main className="login-card">
+        <header className="login-head">
+          <div className="login-logo">M</div>
+          <div>
+            <h1>MedVLM</h1>
+            <p>影像分析 · 医生复核 · 同一份可追溯记录</p>
+          </div>
+        </header>
+
+        <div className="login-tabs" role="tablist">
+          <button
+            type="button"
+            className={mode === "login" ? "active" : ""}
+            onClick={() => setMode("login")}
+          >
+            登录
+          </button>
+          <button
+            type="button"
+            className={mode === "register" ? "active" : ""}
+            onClick={() => setMode("register")}
+          >
+            注册
+          </button>
+        </div>
+
+        <form className="login-form" onSubmit={submit}>
+          <label className="login-field">
+            <span>账号</span>
             <input
-              className="input"
               value={username}
               onChange={(event) => setUsername(event.target.value)}
               autoComplete="username"
+              placeholder="patient 或 doctor"
               required
             />
-          </Field>
-          <Field label="密码">
+          </label>
+          <label className="login-field">
+            <span>密码</span>
             <input
-              className="input"
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete={mode === "login" ? "current-password" : "new-password"}
-              minLength={6}
+              placeholder="至少 6 位"
               required
             />
-          </Field>
+          </label>
 
           {mode === "register" && (
             <>
-              <Field label="显示名">
+              <div className="login-role">
+                <button
+                  type="button"
+                  className={role === "patient" ? "active" : ""}
+                  onClick={() => setRole("patient")}
+                >
+                  我是患者
+                </button>
+                <button
+                  type="button"
+                  className={role === "doctor" ? "active" : ""}
+                  onClick={() => setRole("doctor")}
+                >
+                  我是医生
+                </button>
+              </div>
+              <label className="login-field">
+                <span>显示名（可选）</span>
                 <input
-                  className="input"
                   value={displayName}
                   onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder="例如 张医生 / 李女士"
+                  placeholder="会出现在病例签名里"
                 />
-              </Field>
-              <Field label="身份">
-                <div className="segmented">
-                  <button
-                    type="button"
-                    className={role === "patient" ? "active" : ""}
-                    onClick={() => setRole("patient")}
-                  >
-                    患者
-                  </button>
-                  <button
-                    type="button"
-                    className={role === "doctor" ? "active" : ""}
-                    onClick={() => setRole("doctor")}
-                  >
-                    医生
-                  </button>
-                </div>
-              </Field>
+              </label>
               {role === "doctor" && (
-                <Field label="医生邀请码" hint="由科室管理员发放">
+                <label className="login-field">
+                  <span>医生邀请码</span>
                   <input
-                    className="input"
                     value={inviteCode}
                     onChange={(event) => setInviteCode(event.target.value)}
-                    required
+                    placeholder="向管理员索取"
                   />
-                </Field>
+                </label>
               )}
             </>
           )}
 
-          {error && <div className="error">{error}</div>}
+          {error && <div className="login-error">{error}</div>}
 
-          <Button type="submit" loading={busy}>
-            {mode === "login" ? "登录" : "注册并登录"}
-          </Button>
+          <button className="login-submit" type="submit" disabled={busy}>
+            {busy ? "处理中…" : mode === "login" ? "进入工作台" : "创建账号"}
+          </button>
         </form>
 
-        <div className="login-switch">
-          {mode === "login" ? (
-            <button type="button" className="link" onClick={() => setMode("register")}>
-              没有账号？去注册
+        <div className="login-demo">
+          <span>快速体验</span>
+          {DEMO.map((demo) => (
+            <button key={demo.username} type="button" onClick={() => fillDemo(demo)}>
+              {demo.label}
             </button>
-          ) : (
-            <button type="button" className="link" onClick={() => setMode("login")}>
-              已有账号？去登录
-            </button>
-          )}
+          ))}
         </div>
 
-        {mode === "login" && (
-          <div className="demo-accounts">
-            <span className="muted">演示账号</span>
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                setUsername("patient");
-                setPassword("patient-demo");
-              }}
-            >
-              患者 patient / patient-demo
-            </button>
-            <button
-              type="button"
-              className="link"
-              onClick={() => {
-                setUsername("doctor");
-                setPassword("doctor-demo");
-              }}
-            >
-              医生 doctor / doctor-demo
-            </button>
-          </div>
-        )}
-      </Card>
-
-      <p className="disclaimer login-foot">研究原型，不是医疗器械；影像与记录仅用于演示。</p>
+        <footer className="login-foot">
+          研究原型 · 不是医疗器械 · 不用于临床决策
+        </footer>
+      </main>
     </div>
   );
 }
