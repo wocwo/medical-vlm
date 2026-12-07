@@ -48,7 +48,7 @@ export function Patient() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await api.patientCase(caseId));
+      setResult(await api.patientCase(caseId, true));
     } catch (exc) {
       setError(exc instanceof Error ? exc : new Error(String(exc)));
     } finally {
@@ -140,7 +140,7 @@ export function Patient() {
                         setBusy(true);
                         setError(null);
                         try {
-                          setResult(await api.patientCase(row.case_id));
+                          setResult(await api.patientCase(row.case_id, true));
                         } catch (exc) {
                           setError(exc instanceof Error ? exc : new Error(String(exc)));
                         } finally {
@@ -172,6 +172,30 @@ export function Patient() {
               </div>
               <span className="muted">{banner.hint}</span>
             </div>
+          )}
+
+          {result?.plain && (
+            <Card title="换个说法" description="同一份依据，换成更容易读的说法；判断仍以医生看到的版本为准。">
+              <p>{result.plain.summary}</p>
+              {result.plain.directions.length > 0 && (
+                <ul className="plain-list">
+                  {result.plain.directions.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              {result.plain.next_steps.length > 0 && (
+                <div className="stack tight">
+                  <span className="muted small">接下来</span>
+                  <ul className="plain-list">
+                    {result.plain.next_steps.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <span className="muted small">由 {result.plain.model} 改写，未新增结论。</span>
+            </Card>
           )}
 
           {analysis && caseRow && (

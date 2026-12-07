@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-536%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-541%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -28,7 +28,7 @@
 - **指南 PDF 页级导入**：manifest + PyMuPDF 清洗/分页/chunk，保留 `doc_id/page/section/version/license`；引用显示到 `p.N`，不再只给文档名。中国 2018 PE 指南已实际导入为 113 chunks，20 条页面级 query 的 Hit@4=1.000。
 - **多 Agent 路由 + 专用影像工具**：规则路由到预问诊/知识/影像/复核；质量、ROI、HU、高密度候选四个只读影像工具，13 条路由回归 13/13。
 - **安全闸门**：输入 PII 脱敏、提示注入拦截、B0–B4 分级；输出拦截具体剂量/手术化疗指令/确定性诊断，事件写 `safety_audit.jsonl`。
-- **可运行的证据，不是概念图**：`534 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
+- **可运行的证据，不是概念图**：`539 passed`；40 例配对评测异常保留 13/14，pipeline 10/14（p=0.25，n=40，**样本不足**）；20 例批量 19/20 按预期动作；`/pilot` 本地队列 11 条待复核。
 - **默认可离线演示**：`--mock` 不需要 GPU/权重；真实 Qwen3-VL 单例实测 4 步、4.4s（API 延迟另计）。
 
 ## 它是什么 / 不是什么
@@ -163,7 +163,7 @@ curl -s localhost:8080/clinic/route -H 'Content-Type: application/json' \
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,workflow]"
 
-python -m pytest                 # 534 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
+python -m pytest                 # 539 passed, 2 skipped（缺 python-multipart 时跳过表单用例）
 python -m medvlm index --rebuild # 构建 24 条种子知识的向量索引
 python -m medvlm diagnose --mock --image data/samples/synthetic_ct.jpg
 python -m medvlm serve --mock --port 8080
@@ -500,6 +500,22 @@ Planner，下一轮带着“按复核意见重写：<原因>”重新收尾；�
 
 边界：`intake.py` 是规则分诊，不是诊断模型；所有输出都带 `not_diagnosis: true` 与免责声明。
 
+## 患者端也能借云端的措辞（0.34.0）
+
+判断仍由规则层给：严重程度、可能方向、下一步、红旗，一条都不交给模型。0.34.0 只把这三段交出去**换个说法**，并且带三道闸：
+
+- 出现「确诊 / 一定是 / 毫克 / 处方」这类词，整段丢弃，回退到规则措辞；
+- JSON 解析失败、模型报错、超时，静默回退，分诊不受影响；
+- 最多 3 个方向、3 条下一步，每句不超过 40 字。
+
+真实一条（云端 `qwen3-vl-plus`，提交到出结果 3.5 s）：
+
+> 目前情况需医生进一步检查，有一个方向要重点排查。
+> 可能有呼吸道感染，比如支气管炎或肺炎，需拍片确认。
+> 带上原来的片子和这份提示，尽快去呼吸科或急诊、门诊复查。
+
+患者端页面在「换个说法」卡片里展示，并注明“由 api:qwen3-vl-plus 改写，未新增结论”。
+
 ## 真实模型：云端 qwen3-vl-plus（0.33.0）
 
 上面所有数字都来自 `mock` 或本地 2B。本地 2B 的问题在真实影像上很明显：`syn-abn-001` 的 `r2c3` 测到 P95 65.3 HU、高密度面积 233 mm²，它仍写"CT 值均在 30–40 HU"。所以 0.33.0 把**云端视觉模型**接进了同一条链路：
@@ -802,7 +818,7 @@ python -m medvlm agent review `
 单图复核是文件级实现；M2 `case` 的复核是 LangGraph + checkpoint，适合批量/纵向，
 两者共享“模型只出草稿、最终报告必须有 review 记录”的原则。
 
-**验证**：`tests/test_review.py` 10 条；全量 534 passed / 2 skipped；真实
+**验证**：`tests/test_review.py` 10 条；全量 539 passed / 2 skipped；真实
 `qwen3-vl-plus` 单例已完成 `completed → awaiting_review → approved`（4 步、4.4 s）。
 **限制**：没有权限/电子签名/审核 UI；`cloud` 会把图像上传 API；真实单例
 报告仍只复述 ROI，鉴别诊断写“无法可靠判断”，通路可用不等于报告可用。
@@ -919,7 +935,7 @@ python -m medvlm serve --config configs/serve.api-vlm.example.yaml --port 8080
 [PILOT-SCHOOL.md](docs/agent/PILOT-SCHOOL.md)。
 
 **验证**：`tests/test_pilot_ui.py` 9 条（队列/详情/影像/approve 改稿/reject/
-空 reviewer/重复复核/越界影像/状态筛选）；全量 **534 passed / 2 skipped**。
+空 reviewer/重复复核/越界影像/状态筛选）；全量 **539 passed / 2 skipped**。
 
 ## Reporter 微调 smoke（0.8.0–0.8.3）
 

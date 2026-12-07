@@ -311,9 +311,17 @@ export interface CaseDraft {
   trajectory: Trajectory;
 }
 
+export interface PlainWording {
+  summary: string;
+  directions: string[];
+  next_steps: string[];
+  model: string;
+}
+
 export interface CaseDetail {
   case: CaseRow;
   analysis: IntakeAnalysis;
+  plain?: PlainWording | null;
 }
 
 export interface ReviewRow {
@@ -452,8 +460,10 @@ export const api = {
     });
   },
 
-  patientCase: (caseId: string) =>
-    request<CaseDetail>(`/clinic/patient/cases/${encodeURIComponent(caseId)}`),
+  patientCase: (caseId: string, plain = false) =>
+    request<CaseDetail>(
+      `/clinic/patient/cases/${encodeURIComponent(caseId)}${plain ? "?plain=1" : ""}`,
+    ),
 
   patientCases: () => request<{ cases: CaseRow[] }>("/clinic/patient/cases"),
 

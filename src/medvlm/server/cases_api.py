@@ -22,7 +22,8 @@ from pydantic import BaseModel
 from medvlm.auth import User
 from medvlm.cases import CASE_STATUSES, CaseRecord, CaseStore
 from medvlm.config import Settings
-from medvlm.intake import analyze_intake
+from medvlm.intake import Impression, IntakeAnalysis, analyze_intake
+from medvlm.patient_wording import create_texter, polish
 from medvlm.safety_gate import SafetyGate
 from medvlm.server.auth_api import current_user, require_doctor, require_patient
 from medvlm.storage import connect
@@ -59,9 +60,33 @@ def _analysis_payload(record: CaseRecord) -> dict[str, Any]:
     }
 
 
+def _analysis_from_record(record: CaseRecord) -> IntakeAnalysis:
+    """Rebuild the intake note so it can be re-worded on demand."""
+
+    impressions = tuple(
+        Impression(
+            label=str(item.get("label", "")),
+            confidence=str(item.get("confidence", "")),
+            basis=tuple(str(basis) for basis in item.get("basis") or ()),
+        )
+        for item in record.impressions
+    )
+    return IntakeAnalysis(
+        severity=record.severity,
+        summary=record.summary,
+        impressions=impressions,
+        findings=tuple(record.findings),
+        technical=tuple(record.technical),
+        next_steps=tuple(record.next_steps),
+        red_flags=tuple(record.red_flags),
+        quality=dict(record.quality),
+    )
+
+
 def create_case_router(settings: Settings) -> APIRouter:
     router = APIRouter()
     safety_gate = SafetyGate()
+    texter = create_texter(settings)
     state: dict[str, Any] = {}
 
     async def read_image(file: UploadFile) -> tuple[Image.Image, bytes]:
@@ -103,6 +128,7 @@ def create_case_router(settings: Settings) -> APIRouter:
         if file is not None:
             image, raw = await read_image(file)
         analysis = analyze_intake(decision.redacted_text if decision else text, image=image, gate=safety_gate)
+        plain = polish(analysis, texter)
         with case_store(settings) as store:
             record = store.create(
                 text=(decision.redacted_text if decision else text),
@@ -120,6 +146,7 @@ def create_case_router(settings: Settings) -> APIRouter:
         return {
             "case": record.to_dict(),
             "analysis": analysis.to_dict(),
+            "plain": plain,
             "disclaimer": analysis.disclaimer,
         }
 
@@ -130,12 +157,17 @@ def create_case_router(settings: Settings) -> APIRouter:
         return {"cases": [record.to_dict() for record in records]}
 
     @router.get("/clinic/patient/cases/{case_id}")
-    async def read_own_case(case_id: str, user: User = Depends(current_user)) -> dict[str, Any]:
+    async def read_own_case(
+        case_id: str, plain: bool = False, user: User = Depends(current_user)
+    ) -> dict[str, Any]:
         with case_store(settings) as store:
             record = require_case(store, case_id)
         if user.role == "patient" and record.owner != user.username:
             raise HTTPException(status_code=403, detail="这条记录不属于当前账号")
-        return {"case": record.to_dict(), "analysis": _analysis_payload(record)}
+        payload = {"case": record.to_dict(), "analysis": _analysis_payload(record)}
+        if plain:
+            payload["plain"] = polish(_analysis_from_record(record), texter)
+        return payload
 
     @router.get("/clinic/patient/cases/{case_id}/image")
     async def own_case_image(case_id: str, user: User = Depends(current_user)) -> FileResponse:
