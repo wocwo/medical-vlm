@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type CaseRow } from "../api";
 import { Button, Card, Empty, ErrorBox, Pill, Spinner, formatTime, statusTone } from "../components/ui";
@@ -16,6 +16,27 @@ const SEVERITY_LABEL: Record<string, string> = {
   attention: "需关注",
   ok: "常规",
 };
+
+type CaseGroup = { key: string; patient_no: string; patient_name: string; rows: CaseRow[] };
+
+function groupCases(rows: CaseRow[]): CaseGroup[] {
+  const groups = new Map<string, CaseGroup>();
+  for (const row of rows) {
+    const key = row.patient_no || row.owner || "unassigned";
+    const current = groups.get(key);
+    if (current) {
+      current.rows.push(row);
+      continue;
+    }
+    groups.set(key, {
+      key,
+      patient_no: row.patient_no || "",
+      patient_name: row.patient_name || "",
+      rows: [row],
+    });
+  }
+  return [...groups.values()];
+}
 
 export function Cases() {
   const [status, setStatus] = useState("");
@@ -37,6 +58,8 @@ export function Cases() {
       setBusy(false);
     }
   };
+
+  const groups = cases ? groupCases(cases) : [];
 
   useEffect(() => {
     void load(status);
@@ -92,7 +115,16 @@ export function Cases() {
               </tr>
             </thead>
             <tbody>
-              {cases.map((row) => (
+              {groups.map((group) => (
+                <Fragment key={group.key}>
+                  <tr className="group-row">
+                    <td colSpan={7}>
+                      <b>{group.patient_no || "未绑定患者号"}</b>
+                      {group.patient_name ? <span className="muted"> · {group.patient_name}</span> : null}
+                      <span className="muted"> · {group.rows.length} 次就诊</span>
+                    </td>
+                  </tr>
+                  {group.rows.map((row) => (
                 <tr key={row.case_id}>
                   <td>
                     <code className="case-id">{row.case_id}</code>
@@ -114,6 +146,8 @@ export function Cases() {
                     </Link>
                   </td>
                 </tr>
+                  ))}
+                </Fragment>
               ))}
             </tbody>
           </table>

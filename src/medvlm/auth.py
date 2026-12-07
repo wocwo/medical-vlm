@@ -202,6 +202,20 @@ class AuthStore:
         )
         self._connection.commit()
 
+    def patient_directory(self) -> dict[str, dict[str, str]]:
+        """username -> patient number and display name, for grouping."""
+
+        rows = self._connection.execute(
+            "SELECT username, display_name, patient_no FROM users WHERE role = 'patient'"
+        ).fetchall()
+        return {
+            str(row["username"]): {
+                "patient_no": str(row["patient_no"] or ""),
+                "display_name": str(row["display_name"] or ""),
+            }
+            for row in rows
+        }
+
     def authenticate(self, username: str, password: str) -> User | None:
         row = self._connection.execute(
             "SELECT uid, username, role, display_name, patient_no, password_hash FROM users WHERE username = ?",

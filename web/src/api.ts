@@ -288,6 +288,8 @@ export interface CaseRow {
   red_flags: string[];
   quality: { ok: boolean; action: string; reasons: string[] };
   has_image: boolean;
+  patient_no?: string;
+  patient_name?: string;
   status: "new" | "assessed" | "closed";
   doctor: string;
   doctor_note: string;

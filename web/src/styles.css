@@ -1319,3 +1319,11 @@ tr.row-hot td {
   color: #1e3a8a;
 }
 .patient-no b { font-size: 18px; letter-spacing: 0.04em; }
+
+.group-row td {
+  background: #f1f5fb;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  border-top: 1px solid #e2e8f0;
+}
+.group-row b { font-size: 14px; color: #1e3a8a; }

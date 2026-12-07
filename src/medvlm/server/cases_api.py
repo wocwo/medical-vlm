@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel
 
-from medvlm.auth import User
+from medvlm.auth import AuthStore, User
 from medvlm.cases import CASE_STATUSES, CaseRecord, CaseStore
 from medvlm.config import Settings
 from medvlm.intake import Impression, IntakeAnalysis, analyze_intake
@@ -190,8 +190,16 @@ def create_case_router(settings: Settings) -> APIRouter:
         with case_store(settings) as store:
             records = store.list(status=wanted or None, limit=limit)
             stats = store.stats()
+        directory = AuthStore.from_settings(settings).patient_directory()
+        cases = []
+        for record in records:
+            row = record.to_dict()
+            info = directory.get(str(row.get("owner") or ""), {})
+            row["patient_no"] = info.get("patient_no", "")
+            row["patient_name"] = info.get("display_name", "")
+            cases.append(row)
         return {
-            "cases": [record.to_dict() for record in records],
+            "cases": cases,
             "stats": stats,
             "statuses": list(CASE_STATUSES),
         }
