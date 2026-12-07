@@ -10,7 +10,9 @@ const DOCTOR_NAV = [
 ];
 
 const PATIENT_NAV = [
-  { to: "/patient", label: "我的分析", hint: "症状与影像的初步分析", end: true },
+  { to: "/patient", label: "我的分析", hint: "症状或影像的初步方向", end: true },
+  { to: "/preconsult", label: "预问诊", hint: "把主诉理清、看要不要就医" },
+  { to: "/assistant", label: "知识助手", hint: "指南原文怎么说" },
 ];
 
 export function Layout() {

@@ -5,11 +5,8 @@ import { Card, Empty, Pill, Spinner, formatMs, statusTone } from "../components/
 import { PageHeader } from "../app/Layout";
 
 const ENTRIES = [
-  { to: "/preconsult", title: "预问诊", text: "把主诉拆成症状、时长、红旗项，并给出就医建议。" },
-  { to: "/assistant", title: "知识助手", text: "只回答知识库里有原文的内容，逐条给出引用。" },
-  { to: "/imaging", title: "影像工具", text: "质量闸门与 3×3 ROI 测量，产出可引用的数字。" },
-  { to: "/agent", title: "Agent 会话", text: "看 Planner 选了哪些工具、每步观测与耗时。" },
-  { to: "/reviews", title: "复核队列", text: "医生视角的批准 / 驳回，驳回意见会回灌给 Agent。" },
+  { to: "/cases", title: "患者病例", text: "按患者号接诊：看原文、原片和系统分析，写诊断。" },
+  { to: "/reviews", title: "复核队列", text: "批准或驳回 AI 草稿，意见会写回事件流。" },
 ];
 
 export function Overview() {
