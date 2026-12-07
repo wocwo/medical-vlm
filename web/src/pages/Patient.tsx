@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type CaseDetail, type CaseRow } from "../api";
-import { Button, Card, ErrorBox, Pill, Spinner } from "../components/ui";
+import { Button, Card, ErrorBox, Pill, Spinner, formatTime } from "../components/ui";
 import { PageHeader } from "../app/Layout";
 import { useAuth } from "../app/auth";
 
@@ -128,7 +128,7 @@ export function Patient() {
                         }
                       }}
                     >
-                      <span className="mono small">{row.case_id}</span>
+                      <span className="muted small">{formatTime(row.created_at)}</span>
                       <span className="case-list-text">{row.summary || row.text}</span>
                       <Pill tone={row.severity === "urgent" ? "bad" : row.severity === "attention" ? "warn" : "ok"}>
                         {row.severity === "urgent" ? "急" : row.severity === "attention" ? "待看" : "常规"}
