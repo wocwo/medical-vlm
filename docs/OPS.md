@@ -46,7 +46,13 @@ powershell -ExecutionPolicy Bypass -File scripts/stop-mysql.ps1
 
 ```powershell
 # 以管理员身份运行
-sc.exe create medvlm-mysql binPath= "\"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe\" --datadir=C:\Users\chenguanyu\Desktop\medical-vlm-main\mysql-data --port=3307" start= auto
+$bin = '"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe" --defaults-file="C:\Users\chenguanyu\Desktop\medical-vlm-main\my-medvlm.ini"'
+sc.exe create medvlm-mysql binPath= $bin start= auto
+sc.exe start medvlm-mysql
+
+如果服务起不来（数据目录在用户目录下、SYSTEM 账号没有权限），改成本人账号运行：
+
+sc.exe config medvlm-mysql obj= ".\chenguanyu" password= "你的Windows登录密码"
 sc.exe start medvlm-mysql
 ```
 
