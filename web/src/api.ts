@@ -444,7 +444,8 @@ export const api = {
       jsonBody(payload),
     ),
 
-  reviewImageUrl: (reviewId: string) => `/api/reviews/${encodeURIComponent(reviewId)}/image`,
+  reviewImageUrl: (reviewId: string) =>
+    `/api/reviews/${encodeURIComponent(reviewId)}/image?token=${encodeURIComponent(storedToken() || "")}`,
 
   explainForPatient: (payload: { file?: File | null; text: string }) => {
     const form = new FormData();
@@ -491,7 +492,8 @@ export const api = {
       jsonBody(payload),
     ),
 
-  caseImageUrl: (caseId: string) => `/api/cases/${encodeURIComponent(caseId)}/image`,
+  caseImageUrl: (caseId: string) =>
+    `/api/cases/${encodeURIComponent(caseId)}/image?token=${encodeURIComponent(storedToken() || "")}`,
 
   caseMeasurements: (caseId: string) =>
     request<CaseMeasurement>(`/api/cases/${encodeURIComponent(caseId)}/measurements`),
