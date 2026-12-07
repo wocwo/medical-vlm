@@ -28,6 +28,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const token = apiClient.storedToken();
+    // 演示/录制用：/app/?demo=doctor 或 ?demo=patient 直接以演示账号登录。
+    // 这两个账号是公开的演示账号，不引入额外权限；登录后把参数从地址栏去掉。
+    const demo = new URLSearchParams(window.location.search).get("demo");
+    if (!token && (demo === "doctor" || demo === "patient")) {
+      const user = demo === "patient" ? "patient" : "doctor";
+      let alive = true;
+      apiClient
+        .login(user, `${user}-demo`)
+        .then((reply) => {
+          if (!alive) return;
+          apiClient.storeToken(reply.token);
+          setUser(reply.user);
+          setStatus("authenticated");
+          const url = new URL(window.location.href);
+          url.searchParams.delete("demo");
+          window.history.replaceState({}, "", url.toString());
+        })
+        .catch(() => {
+          if (alive) setStatus("anonymous");
+        });
+      return () => {
+        alive = false;
+      };
+    }
     if (!token) {
       setStatus("anonymous");
       return;

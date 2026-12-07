@@ -7,16 +7,30 @@
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
 
-![医学影像 Agent 复核台演示](docs/assets/demo-medvlm-real.gif)
+![医学影像 Agent 复核工作流演示](docs/assets/demo-medvlm-038.gif)
 
-**▶ [观看 15 秒真实界面演示](docs/assets/demo-medvlm-real.mp4)** · [架构图](docs/assets/architecture.png) · [复核台截图](docs/assets/pilot-detail.png)
+**六幕看完整个闭环**：登录分医生/患者 → 患者输入症状拿到患者号与分析 → 医生按患者号接诊（原文、原片、测量同页）→ 患者分组队列 → AI 草稿进入复核 → 改稿、校验、签发。
 
-> 真实 `/pilot` 页面录屏，无旁白；样本、状态与指标均来自仓库，没有后期合成数据。
+**截图**：[登录](docs/assets/demo-medvlm-cover.png) · [架构图](docs/assets/architecture.png) · [复核详情](docs/assets/pilot-detail.png)
+
+> 截图取自本仓库 0.38.4 的实际运行界面（`/app`），样本与状态都是本地数据，没有后期合成。
 
 > ⚠️ **研究原型，不是医疗器械。** 不得用于临床诊断、治疗决策或患者分诊。
 > 详细边界见 [docs/safety.md](docs/safety.md)。
 
 ---
+
+## 先看什么
+
+| 入口 | 内容 |
+| --- | --- |
+| [演示 GIF](docs/assets/demo-medvlm-038.gif) | 六幕走完 登录 → 患者分析 → 医生接诊 → 分组队列 → 复核 → 签发 |
+| [简历（PDF）](docs/resume/%E9%99%88%E5%86%A0%E5%AE%87-%E7%AE%80%E5%8E%86.pdf) | 项目口径与实测数字，`docs/resume/` 下同时保留 LaTeX 源码 |
+| [运行手册](docs/TRY-IT.md) | 本地怎么起、18 道测试题、已知边界 |
+| [运维](docs/OPS.md) | MySQL（3307）、应用自启、备份与排错 |
+| [Agent 运行时](docs/AGENT_RUNTIME.md) | 事件流、预算、SSE、委托与重放 |
+
+演示账号：患者 `patient` / `patient-demo`（患者号 `P-0004`），医生 `doctor` / `doctor-demo`；也可用 `/app/?demo=patient`、`/app/?demo=doctor` 直接进演示。
 
 ## 这个仓库展示什么
 
