@@ -94,7 +94,7 @@ class RAGSettings:
 
     enabled: bool = True
     index_dir: Path = Path("data/index/seed")
-    kb_path: Path = Path("data/kb/seed_kb.jsonl")
+    kb_path: Path = Path("data/kb/medvlm_kb.jsonl")
     # hashing = 纯 NumPy 的字符/词哈希向量，离线可用且确定性；也可传 sentence-transformers 模型名
     embedding_model: str = "hashing"
     embedding_dim: int = 2048

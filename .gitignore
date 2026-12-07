@@ -75,3 +75,5 @@ data/guidelines/kb.jsonl
 web/*.tsbuildinfo
 mysql-data/
 .mysqldata/
+# merged KB (regenerate with scripts/merge_kb.py)
+data/kb/medvlm_kb.jsonl
