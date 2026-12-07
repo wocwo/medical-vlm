@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL,
     role VARCHAR(16) NOT NULL,
     display_name VARCHAR(128) NOT NULL DEFAULT '',
-    created_at VARCHAR(32) NOT NULL
+    created_at VARCHAR(32) NOT NULL,
+    patient_no VARCHAR(24) NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS auth_sessions (
     token_hash VARCHAR(64) PRIMARY KEY,
@@ -94,6 +95,7 @@ class User:
     username: str
     role: str
     display_name: str = ""
+    patient_no: str = ""
 
     @property
     def is_doctor(self) -> bool:
@@ -104,6 +106,7 @@ class User:
             "uid": self.uid,
             "username": self.username,
             "role": self.role,
+            "patient_no": self.patient_no,
             "display_name": self.display_name or self.username,
         }
 
@@ -127,8 +130,10 @@ class AuthStore:
     def _init_schema(self) -> None:
         if self.dialect == "mysql":
             # MySQL 的表结构由 scripts/init_mysql.py 统一创建（TEXT 默认值等方言差异太多）。
+            self._ensure_patient_no()
             return
         self._connection.executescript(USER_SCHEMA)
+        self._ensure_patient_no()
         self._connection.commit()
 
     def close(self) -> None:
@@ -141,6 +146,22 @@ class AuthStore:
         self.close()
 
     # -- 用户 -------------------------------------------------------------
+    def _ensure_patient_no(self) -> None:
+        """Add the patient number column to databases created before 0.35."""
+
+        try:
+            if self.dialect == "mysql":
+                self._connection.execute(
+                    "ALTER TABLE users ADD COLUMN patient_no VARCHAR(24) NOT NULL DEFAULT ''"
+                )
+            else:
+                self._connection.execute(
+                    "ALTER TABLE users ADD COLUMN patient_no VARCHAR(24) NOT NULL DEFAULT ''"
+                )
+        except Exception:  # noqa: BLE001 - column already there
+            return
+        self._connection.commit()
+
     def create_user(
         self, username: str, password: str, *, role: str = "patient", display_name: str = ""
     ) -> User:
@@ -167,21 +188,34 @@ class AuthStore:
 
     def get_user(self, username: str) -> User | None:
         row = self._connection.execute(
-            "SELECT uid, username, role, display_name FROM users WHERE username = ?",
+            "SELECT uid, username, role, display_name, patient_no FROM users WHERE username = ?",
             (username.strip(),),
         ).fetchone()
         return _user(row) if row else None
 
+    def _assign_patient_no(self, user: User) -> None:
+        """Give every patient account a stable number; cases hang under it."""
+
+        number = user.patient_no or f"P-{user.uid:04d}"
+        self._connection.execute(
+            "UPDATE users SET patient_no = ? WHERE uid = ?", (number, user.uid)
+        )
+        self._connection.commit()
+
     def authenticate(self, username: str, password: str) -> User | None:
         row = self._connection.execute(
-            "SELECT uid, username, role, display_name, password_hash FROM users WHERE username = ?",
+            "SELECT uid, username, role, display_name, patient_no, password_hash FROM users WHERE username = ?",
             (username.strip(),),
         ).fetchone()
         if row is None:
             return None
         if not verify_password(password, str(row["password_hash"])):
             return None
-        return _user(row)
+        user = _user(row)
+        if user.role == "patient" and not user.patient_no:
+            self._assign_patient_no(user)
+            user = self.get_user(user.username) or user
+        return user
 
     def count(self) -> int:
         row = self._connection.execute("SELECT COUNT(*) AS n FROM users").fetchone()
@@ -203,7 +237,7 @@ class AuthStore:
             return None
         row = self._connection.execute(
             """
-            SELECT u.uid, u.username, u.role, u.display_name, s.expires_at
+            SELECT u.uid, u.username, u.role, u.display_name, u.patient_no, s.expires_at
             FROM auth_sessions s JOIN users u ON u.uid = s.uid
             WHERE s.token_hash = ?
             """,
@@ -242,6 +276,7 @@ def _user(row: Any) -> User:
         username=str(row["username"]),
         role=str(row["role"]),
         display_name=str(row["display_name"] or ""),
+        patient_no=str((row["patient_no"] if "patient_no" in row.keys() else "") or ""),
     )
 
 

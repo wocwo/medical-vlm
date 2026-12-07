@@ -1308,3 +1308,14 @@ tr.row-hot td {
 .login-demo button:hover { border-color: #3b82f6; color: #fff; }
 
 .login-foot { margin-top: 20px; text-align: center; font-size: 11px; color: #64748b; }
+
+.patient-no {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #eef4ff;
+  color: #1e3a8a;
+}
+.patient-no b { font-size: 18px; letter-spacing: 0.04em; }

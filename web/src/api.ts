@@ -66,6 +66,7 @@ export interface AuthUser {
   username: string;
   role: "doctor" | "patient";
   display_name: string;
+  patient_no?: string;
 }
 
 export function login(username: string, password: string): Promise<{ token: string; user: AuthUser }> {

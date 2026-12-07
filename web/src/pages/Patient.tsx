@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type CaseDetail, type CaseRow } from "../api";
 import { Button, Card, ErrorBox, Pill, Spinner } from "../components/ui";
 import { PageHeader } from "../app/Layout";
+import { useAuth } from "../app/auth";
 
 const SEVERITY = {
   urgent: { tone: "bad" as const, title: "需要马上就医", hint: "请先处理症状，不要等线上回复。" },
@@ -16,6 +17,7 @@ const CONFIDENCE_TONE: Record<string, "ok" | "warn" | "bad" | "info"> = {
 };
 
 export function Patient() {
+  const { user } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,6 +83,14 @@ export function Patient() {
         title="输入症状或上传影像，先看一份分析"
         description="系统会给出：可能的几个方向、每个方向的依据、下一步怎么做，以及一个病例编号——医生凭编号能直接调出这次记录和原片。"
       />
+
+      {user?.patient_no ? (
+        <div className="patient-no">
+          <span>患者号</span>
+          <b>{user.patient_no}</b>
+          <span className="muted">医生按这个号能查到你的全部记录</span>
+        </div>
+      ) : null}
 
       <div className="split patient-split">
         <div className="stack">
