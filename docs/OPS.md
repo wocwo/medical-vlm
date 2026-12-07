@@ -47,7 +47,9 @@ powershell -ExecutionPolicy Bypass -File scripts/stop-mysql.ps1
 ```powershell
 # 以管理员身份运行
 $bin = '"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe" --defaults-file="C:\Users\chenguanyu\Desktop\medical-vlm-main\my-medvlm.ini"'
-sc.exe create medvlm-mysql binPath= $bin start= auto
+# 末尾的 medvlm-mysql 不能省：mysqld 靠这个位置参数向 SCM 注册，
+# 少了它进程会起来并监听端口，但 SCM 等不到握手，30 秒后报 1053。
+sc.exe create medvlm-mysql binPath= "$bin medvlm-mysql" start= auto
 sc.exe start medvlm-mysql
 
 如果服务起不来（数据目录在用户目录下、SYSTEM 账号没有权限），改成本人账号运行：
