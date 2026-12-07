@@ -14,15 +14,18 @@ import io
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel
 
+from medvlm.auth import User
 from medvlm.cases import CASE_STATUSES, CaseRecord, CaseStore
 from medvlm.config import Settings
 from medvlm.intake import analyze_intake
 from medvlm.safety_gate import SafetyGate
+from medvlm.server.auth_api import current_user, require_doctor, require_patient
+from medvlm.storage import connect
 from medvlm.tools.imaging import assess_quality, measure_grid
 
 _MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -36,7 +39,10 @@ class DoctorAssessment(BaseModel):
 
 
 def case_store(settings: Settings) -> CaseStore:
-    return CaseStore(Path(settings.workflow.review_db_path).parent / "patient_cases.sqlite")
+    path = Path(settings.workflow.review_db_path).parent / "patient_cases.sqlite"
+    if settings.storage.backend == "mysql":
+        return CaseStore(path, conn=connect(settings, sqlite_path=path))
+    return CaseStore(path)
 
 
 def _analysis_payload(record: CaseRecord) -> dict[str, Any]:
@@ -81,6 +87,7 @@ def create_case_router(settings: Settings) -> APIRouter:
     async def submit_case(
         file: UploadFile | None = File(default=None),
         text: str = Form(default=""),
+        user: User = Depends(require_patient),
     ) -> dict[str, Any]:
         text = text.strip()
         if not text and file is None:
@@ -108,6 +115,7 @@ def create_case_router(settings: Settings) -> APIRouter:
                 red_flags=analysis.red_flags,
                 quality=analysis.quality,
                 image_bytes=raw,
+                owner=user.username,
             )
         return {
             "case": record.to_dict(),
@@ -115,14 +123,35 @@ def create_case_router(settings: Settings) -> APIRouter:
             "disclaimer": analysis.disclaimer,
         }
 
+    @router.get("/clinic/patient/cases")
+    async def list_own_cases(user: User = Depends(require_patient)) -> dict[str, Any]:
+        with case_store(settings) as store:
+            records = store.list(owner=user.username, limit=50)
+        return {"cases": [record.to_dict() for record in records]}
+
     @router.get("/clinic/patient/cases/{case_id}")
-    async def read_own_case(case_id: str) -> dict[str, Any]:
+    async def read_own_case(case_id: str, user: User = Depends(current_user)) -> dict[str, Any]:
         with case_store(settings) as store:
             record = require_case(store, case_id)
+        if user.role == "patient" and record.owner != user.username:
+            raise HTTPException(status_code=403, detail="这条记录不属于当前账号")
         return {"case": record.to_dict(), "analysis": _analysis_payload(record)}
 
+    @router.get("/clinic/patient/cases/{case_id}/image")
+    async def own_case_image(case_id: str, user: User = Depends(current_user)) -> FileResponse:
+        with case_store(settings) as store:
+            record = require_case(store, case_id)
+            target = store.image_file(case_id)
+        if user.role == "patient" and record.owner != user.username:
+            raise HTTPException(status_code=403, detail="这条记录不属于当前账号")
+        if not record.image_path or not target.exists():
+            raise HTTPException(status_code=404, detail="这条病例没有影像")
+        return FileResponse(target)
+
     @router.get("/api/cases")
-    async def list_cases(status: str = "", limit: int = 50) -> dict[str, Any]:
+    async def list_cases(
+        status: str = "", limit: int = 50, user: User = Depends(require_doctor)
+    ) -> dict[str, Any]:
         wanted = status.strip()
         if wanted and wanted not in CASE_STATUSES:
             raise HTTPException(status_code=400, detail=f"未知状态：{wanted}")
@@ -136,13 +165,13 @@ def create_case_router(settings: Settings) -> APIRouter:
         }
 
     @router.get("/api/cases/{case_id}")
-    async def read_case(case_id: str) -> dict[str, Any]:
+    async def read_case(case_id: str, user: User = Depends(require_doctor)) -> dict[str, Any]:
         with case_store(settings) as store:
             record = require_case(store, case_id)
         return {"case": record.to_dict(), "analysis": _analysis_payload(record)}
 
     @router.get("/api/cases/{case_id}/image")
-    async def case_image(case_id: str) -> FileResponse:
+    async def case_image(case_id: str, user: User = Depends(require_doctor)) -> FileResponse:
         with case_store(settings) as store:
             record = require_case(store, case_id)
             target = store.image_file(case_id)
@@ -151,8 +180,12 @@ def create_case_router(settings: Settings) -> APIRouter:
         return FileResponse(target)
 
     @router.post("/api/cases/{case_id}/assessment")
-    async def assess_case(case_id: str, payload: DoctorAssessment) -> dict[str, Any]:
+    async def assess_case(
+        case_id: str, payload: DoctorAssessment, user: User = Depends(require_doctor)
+    ) -> dict[str, Any]:
         doctor = payload.doctor.strip()
+        if not doctor and user.uid != 0:
+            doctor = user.display_name or user.username
         if not doctor:
             raise HTTPException(status_code=400, detail="请填写医生姓名或工号")
         if payload.status not in CASE_STATUSES:
@@ -170,7 +203,9 @@ def create_case_router(settings: Settings) -> APIRouter:
         return {"case": record.to_dict()}
 
     @router.get("/api/cases/{case_id}/measurements")
-    async def case_measurements(case_id: str) -> dict[str, Any]:
+    async def case_measurements(
+        case_id: str, user: User = Depends(require_doctor)
+    ) -> dict[str, Any]:
         """医生端：把质控与 3×3 ROI 测量摊开，回答“系统到底量了什么”。"""
         with case_store(settings) as store:
             record = require_case(store, case_id)
@@ -226,7 +261,9 @@ def create_case_router(settings: Settings) -> APIRouter:
         return store
 
     @router.post("/api/cases/{case_id}/draft")
-    async def case_draft(case_id: str, planner: str = "rule") -> dict[str, Any]:
+    async def case_draft(
+        case_id: str, planner: str = "rule", user: User = Depends(require_doctor)
+    ) -> dict[str, Any]:
         """医生端：用病例原片跑一次 Agent，拿到可追溯的草稿与轨迹。"""
         from medvlm.agent import AgentController, ControllerState, build_trajectory
 

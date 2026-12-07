@@ -1,6 +1,6 @@
 import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider, useAuth } from "./app/auth";
 import { Layout } from "./app/Layout";
-import { RoleProvider, useRole } from "./app/role";
 import { Overview } from "./pages/Overview";
 import { Preconsult } from "./pages/Preconsult";
 import { Assistant } from "./pages/Assistant";
@@ -11,26 +11,58 @@ import { ReviewDetail } from "./pages/ReviewDetail";
 import { Patient } from "./pages/Patient";
 import { Cases } from "./pages/Cases";
 import { CaseDetail } from "./pages/CaseDetail";
+import { Login } from "./pages/Login";
+
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { status } = useAuth();
+  if (status === "loading") {
+    return (
+      <div className="login-page">
+        <p className="muted">正在确认登录状态…</p>
+      </div>
+    );
+  }
+  if (status === "anonymous") return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
 
 function DoctorOnly({ children }: { children: React.ReactNode }) {
-  const { role } = useRole();
-  if (role === "patient") return <Navigate to="/patient" replace />;
+  const { user } = useAuth();
+  if (user?.role !== "doctor") return <Navigate to="/patient" replace />;
   return <>{children}</>;
+}
+
+function PatientOnly({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role === "doctor") return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function Home() {
+  const { user } = useAuth();
+  return user?.role === "patient" ? <Navigate to="/patient" replace /> : <Overview />;
 }
 
 export default function App() {
   return (
-    <RoleProvider>
+    <AuthProvider>
       <HashRouter>
         <Routes>
-          <Route element={<Layout />}>
-            <Route path="patient" element={<Patient />} />
+          <Route path="/login" element={<Login />} />
+          <Route
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          >
+            <Route index element={<Home />} />
             <Route
-              index
+              path="patient"
               element={
-                <DoctorOnly>
-                  <Overview />
-                </DoctorOnly>
+                <PatientOnly>
+                  <Patient />
+                </PatientOnly>
               }
             />
             <Route
@@ -111,6 +143,6 @@ export default function App() {
           </Route>
         </Routes>
       </HashRouter>
-    </RoleProvider>
+    </AuthProvider>
   );
 }

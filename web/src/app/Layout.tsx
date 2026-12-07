@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { api, type Health } from "../api";
-import { useRole } from "./role";
+import { useAuth } from "./auth";
 
 const DOCTOR_NAV = [
   { to: "/", label: "工作台", hint: "待处理病例与队列", end: true },
@@ -9,12 +9,17 @@ const DOCTOR_NAV = [
   { to: "/reviews", label: "复核队列", hint: "批准 / 驳回 AI 草稿" },
 ];
 
-const PATIENT_NAV = [{ to: "/patient", label: "我的分析", hint: "症状与影像的初步分析", end: true }];
+const PATIENT_NAV = [
+  { to: "/patient", label: "我的分析", hint: "症状与影像的初步分析", end: true },
+];
 
 export function Layout() {
-  const { role, setRole } = useRole();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
+
+  const role = user?.role ?? "patient";
 
   useEffect(() => {
     let alive = true;
@@ -40,6 +45,12 @@ export function Layout() {
   const tone = offline ? "bad" : health?.ready ? "ok" : "warn";
   const label = offline ? "服务离线" : health?.ready ? "服务正常" : "模型未就绪";
   const nav = role === "patient" ? PATIENT_NAV : DOCTOR_NAV;
+  const who = user?.display_name || user?.username || "";
+
+  const signOut = async () => {
+    await logout();
+    navigate("/login", { replace: true });
+  };
 
   return (
     <div className={`shell role-${role}`}>
@@ -50,27 +61,6 @@ export function Layout() {
             <strong>MedVLM</strong>
             <span>{role === "patient" ? "患者端 · 就诊说明" : "医生端 · 影像复核工作台"}</span>
           </div>
-        </div>
-
-        <div className="role-switch" role="tablist" aria-label="选择使用端">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={role === "doctor"}
-            className={role === "doctor" ? "active" : ""}
-            onClick={() => setRole("doctor")}
-          >
-            医生端
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={role === "patient"}
-            className={role === "patient" ? "active" : ""}
-            onClick={() => setRole("patient")}
-          >
-            患者端
-          </button>
         </div>
 
         <nav>
@@ -85,18 +75,18 @@ export function Layout() {
               <span className="nav-hint">{item.hint}</span>
             </NavLink>
           ))}
-          {role === "doctor" && (
-            <NavLink
-              to="/patient"
-              className={({ isActive }) => (isActive ? "nav-item subtle active" : "nav-item subtle")}
-            >
-              <span className="nav-label">患者端预览</span>
-              <span className="nav-hint">患者看到的样子</span>
-            </NavLink>
-          )}
         </nav>
 
         <div className="sidebar-foot">
+          <div className="account">
+            <div className="account-who">
+              <strong>{who}</strong>
+              <span>{role === "doctor" ? "医生账号" : "患者账号"}</span>
+            </div>
+            <button type="button" className="btn small ghost" onClick={() => void signOut()}>
+              退出登录
+            </button>
+          </div>
           <div className={`health ${tone}`}>
             <span className="dot" />
             <div>

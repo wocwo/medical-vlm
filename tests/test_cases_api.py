@@ -16,7 +16,9 @@ from medvlm.server.cases_api import create_case_router
 def _client(tmp_path: Path) -> TestClient:
     settings = Settings()
     settings.workflow.review_db_path = str(tmp_path / "reviews.sqlite")
+    settings.auth.enabled = False
     app = FastAPI()
+    app.state.settings = settings
     app.include_router(create_case_router(settings))
     return TestClient(app)
 

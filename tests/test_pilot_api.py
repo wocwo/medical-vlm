@@ -37,7 +37,9 @@ def _api(
     with ReviewStore(db_path) as store:
         store.register(record, out_dir=out_dir, group="abnormal", latency_ms=1200)
     settings = Settings(workflow=WorkflowSettings(review_db_path=db_path))
+    settings.auth.enabled = False
     app = FastAPI()
+    app.state.settings = settings
     app.include_router(
         create_pilot_api(
             settings,

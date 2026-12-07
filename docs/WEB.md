@@ -75,6 +75,14 @@ quality / not_diagnosis / disclaimer`。这段文字由 `src/medvlm/patient.py` 
 - Windows 沙箱里 `vite build` 可能因 esbuild 子进程管道报 `spawn EPERM`，需要一次不受限的执行。
 - `web/dist` 在 `.gitignore` 里，不入库。
 
+## 登录与角色（0.31.0）
+
+- 入口 `/login`：登录 / 注册两个页签，患者与医生是两种账号；医生注册要邀请码。
+- 登录后按 `user.role` 选导航：患者只有「我的分析」，医生是「工作台 / 患者病例 / 复核队列」。
+- 侧栏底部显示当前账号与「退出登录」；令牌失效时前端自动回到 `/login`。
+- 患者端的「我的记录」来自 `GET /clinic/patient/cases`（只返回本人），点编号重新打开分析。
+- 患者原片走 `GET /clinic/patient/cases/{id}/image`，医生原片仍走 `/api/cases/{id}/image`，两条路径分别校验归属与角色。
+
 ## 医生端工作流（0.30.0）
 
 医生端导航只有三项：**工作台 / 患者病例 / 复核队列**。原来的“知识助手、影像工具、Agent 会话”

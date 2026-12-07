@@ -73,3 +73,5 @@ data/guidelines/*.PDF
 data/guidelines/*.html
 data/guidelines/kb.jsonl
 web/*.tsbuildinfo
+mysql-data/
+.mysqldata/

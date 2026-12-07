@@ -2761,3 +2761,33 @@ JS 里写 `'\n'` 时被 Python 先解释成真实换行，于是 `steps.join('` 
 
 - 草稿与复核队列打通：医生采纳草稿时可一键生成待复核草稿，走统一的 approve/reject 审计。
 - 病例详情展示历史版本（0.29 的记录没有 `agent_session_id`，前端显示“—”）。
+
+## 51. 2026-12-07 / 0.31.0 / 登录与两个身份
+
+### 背景
+之前的 `/app` 打开就是医生端，患者端只是同一个账号下的一个预览视图。要和医院合作，第一件事是把“谁在用”说清楚：患者只能看自己的记录，医生才能看队列和写诊断。
+
+### 尝试
+- 存储先抽象：`storage.connect()` 按 `MEDVLM_STORAGE_BACKEND` 返回 sqlite3 连接或 pymysql 的最小适配器（`Row` 支持 `row["列名"]`、`?` 占位符自动转 `%s`）。
+- 账号：`auth.py` 用 scrypt 存密码、`secrets.token_urlsafe(32)` 发令牌、库里只存 `sha256(token)`；`auth_sessions` 12 小时过期，退出即吊销。
+- 接口：`/api/auth/{login,register,me,logout}`；`require_doctor` / `require_patient` 依赖注入；患者接口按 `owner` 校验归属，医生接口整体需要医生令牌。
+- 前端：`AuthProvider` + `/login`（登录/注册两个页签、医生要邀请码）、`RequireAuth` 守卫、按 `user.role` 选导航；侧栏底部显示账号与退出登录。
+
+### 结果
+- 全量 531 passed / 2 skipped；`ruff check src tests scripts` 全绿。
+- 真机（8080 + MySQL 3307）：患者登录 → 患者列表 1 条 → 医生登录 → 医生列表 1 条 → 匿名访问 `/api/cases` 401。
+- 数据库：`users 3 / patient_cases 1 / auth_sessions 9 / reviews 0`，五张表由 `scripts/init_mysql.py` 建。
+
+### 取舍
+- 不引 ORM：三张表、SQL 都是短句，ORM 会把可见 SQL 变成不可见的会话状态，也让单机演示多一层依赖。
+- 不引 JWT 库：本地只有一个进程、令牌要能即时吊销，随机串 + 哈希入库比签名令牌更直接。
+- 令牌放 Header 不放 Cookie：SPA 与后端同源但独立构建，Header 少一层 CSRF 讨论。
+- 医生注册留邀请码，而不是开放注册：这是演示系统里最容易出事的一步。
+
+### 面试一句
+“把演示原型改成了双身份系统：患者侧按 owner 隔离病例，医生侧按角色放开队列，令牌可吊销、密码走 scrypt，存储层在 SQLite 与 MySQL 之间可切换。”
+
+### 下一步
+- 把 3307 的旁路 MySQL 换成正式实例（或注册成服务），把 DSN 写进部署文档。
+- 复核队列与病例详情接入医生身份（`doctor` 字段用登录名，不再手填）。
+- 多医生并发接诊时的乐观锁。

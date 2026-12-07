@@ -31,14 +31,22 @@ def _now() -> str:
 class ReviewStore:
     """很小的 SQLite 队列；一个进程内一个连接。"""
 
-    def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.path))
-        self._conn.row_factory = sqlite3.Row
+    def __init__(self, path: str | Path | None = None, *, conn: Any | None = None) -> None:
+        self.path = Path(path) if path is not None else None
+        if conn is not None:
+            self._conn = conn
+        elif self.path is not None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = sqlite3.connect(str(self.path))
+            self._conn.row_factory = sqlite3.Row
+        else:
+            raise ValueError("ReviewStore 需要 path 或 conn")
         self._init_schema()
 
     def _init_schema(self) -> None:
+        if getattr(self._conn, "dialect", "sqlite") == "mysql":
+            # MySQL 的表由 scripts/init_mysql.py 建（TEXT 列不能带 DEFAULT）。
+            return
         self._conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS reviews (

@@ -53,6 +53,7 @@ class CaseRecord:
     doctor_impression: str = ""
     assessed_at: str = ""
     agent_session_id: str = ""
+    owner: str = ""
 
     @property
     def has_image(self) -> bool:
@@ -78,21 +79,32 @@ class CaseRecord:
             "doctor_impression": self.doctor_impression,
             "assessed_at": self.assessed_at,
             "agent_session_id": self.agent_session_id,
+            "owner": self.owner,
         }
 
 
 class CaseStore:
     """SQLite-backed patient cases with one image directory per case."""
 
-    def __init__(self, db_path: Path | str) -> None:
-        self.db_path = Path(db_path)
-        self.root = self.db_path.parent / "patient_cases"
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, db_path: Path | str | None = None, *, conn: Any | None = None) -> None:
+        if db_path is None and conn is None:
+            raise ValueError("CaseStore 需要 db_path 或 conn")
+        base = Path(db_path) if db_path is not None else Path("data/workflow/reviews.sqlite")
+        self.db_path = base
+        self.root = base.parent / "patient_cases"
         self.root.mkdir(parents=True, exist_ok=True)
-        self._connection = sqlite3.connect(str(self.db_path), timeout=10.0)
-        self._connection.row_factory = sqlite3.Row
-        self._connection.execute(
-            """
+        if conn is not None:
+            self._connection = conn
+        else:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._connection = sqlite3.connect(str(self.db_path), timeout=10.0)
+            self._connection.row_factory = sqlite3.Row
+        self._dialect = getattr(self._connection, "dialect", "sqlite")
+        if self._dialect != "mysql":
+            # MySQL 的表由 scripts/init_mysql.py 建：TEXT 列不能带 DEFAULT，
+            # 直接跑这份 SQLite DDL 会被 MySQL 拒绝（错误 1101）。
+            self._connection.execute(
+                """
             CREATE TABLE IF NOT EXISTS patient_cases (
                 case_id TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL,
@@ -111,18 +123,30 @@ class CaseStore:
                 doctor_note TEXT NOT NULL DEFAULT '',
                 doctor_impression TEXT NOT NULL DEFAULT '',
                 assessed_at TEXT NOT NULL DEFAULT '',
-                agent_session_id TEXT NOT NULL DEFAULT ''
+                agent_session_id TEXT NOT NULL DEFAULT '',
+                owner VARCHAR(64) NOT NULL DEFAULT ''
             )
             """
-        )
-        columns = {
-            str(row["name"])
-            for row in self._connection.execute("PRAGMA table_info(patient_cases)")
-        }
+            )
+        if self._dialect == "mysql":
+            columns = {
+                str(row["Field"])
+                for row in self._connection.execute("SHOW COLUMNS FROM patient_cases")
+            }
+        else:
+            columns = {
+                str(row["name"])
+                for row in self._connection.execute("PRAGMA table_info(patient_cases)")
+            }
         if "agent_session_id" not in columns:
             # 0.29 之前的病例没有这一列，就地补上，不重建表。
             self._connection.execute(
                 "ALTER TABLE patient_cases ADD COLUMN agent_session_id TEXT NOT NULL DEFAULT ''"
+            )
+        if "owner" not in columns:
+            # 0.31 之前的病例没有归属人；补 '__legacy__' 让它们只对医生可见。
+            self._connection.execute(
+                "ALTER TABLE patient_cases ADD COLUMN owner VARCHAR(64) NOT NULL DEFAULT '__legacy__'"
             )
         self._connection.commit()
 
@@ -154,6 +178,7 @@ class CaseStore:
         red_flags: Iterable[str],
         quality: dict[str, Any],
         image_bytes: bytes | None = None,
+        owner: str = "",
     ) -> CaseRecord:
         case_id = new_case_id()
         created_at = utc_now()
@@ -168,8 +193,9 @@ class CaseStore:
             """
             INSERT INTO patient_cases (
                 case_id, created_at, text, severity, summary, impressions, findings,
-                technical, next_steps, red_flags, quality, image_path, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                technical, next_steps, red_flags, quality, image_path, status, owner,
+                doctor, doctor_note, doctor_impression, assessed_at, agent_session_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 case_id,
@@ -185,6 +211,12 @@ class CaseStore:
                 json.dumps(dict(quality), ensure_ascii=False),
                 image_path,
                 "new",
+                owner,
+                "",
+                "",
+                "",
+                "",
+                "",
             ),
         )
         self._connection.commit()
@@ -198,12 +230,20 @@ class CaseStore:
         ).fetchone()
         return self._row(row) if row else None
 
-    def list(self, *, status: str | None = None, limit: int = 50) -> list[CaseRecord]:
+    def list(
+        self, *, status: str | None = None, owner: str | None = None, limit: int = 50
+    ) -> list[CaseRecord]:
         query = "SELECT * FROM patient_cases"
+        clauses: list[str] = []
         params: list[Any] = []
         if status:
-            query += " WHERE status = ?"
+            clauses.append("status = ?")
             params.append(status)
+        if owner:
+            clauses.append("owner = ?")
+            params.append(owner)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY created_at DESC LIMIT ?"
         params.append(max(1, min(int(limit), 200)))
         rows = self._connection.execute(query, params).fetchall()

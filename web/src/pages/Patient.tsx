@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, type CaseDetail } from "../api";
+import { useEffect, useState } from "react";
+import { api, type CaseDetail, type CaseRow } from "../api";
 import { Button, Card, ErrorBox, Pill, Spinner } from "../components/ui";
 import { PageHeader } from "../app/Layout";
 
@@ -22,6 +22,7 @@ export function Patient() {
   const [error, setError] = useState<Error | null>(null);
   const [result, setResult] = useState<CaseDetail | null>(null);
   const [lookup, setLookup] = useState("");
+  const [mine, setMine] = useState<CaseRow[]>([]);
 
   const submit = async () => {
     if (!file && !text.trim()) {
@@ -31,7 +32,9 @@ export function Patient() {
     setBusy(true);
     setError(null);
     try {
-      setResult(await api.submitCase({ file, text }));
+      const reply = await api.submitCase({ file, text });
+      setResult(reply);
+      setMine((rows) => [reply.case, ...rows]);
     } catch (exc) {
       setError(exc instanceof Error ? exc : new Error(String(exc)));
     } finally {
@@ -56,6 +59,21 @@ export function Patient() {
   const caseRow = result?.case ?? null;
   const analysis = result?.analysis ?? null;
   const banner = caseRow ? SEVERITY[caseRow.severity] : null;
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .myCases()
+      .then((reply) => {
+        if (alive) setMine(reply.cases);
+      })
+      .catch(() => {
+        /* 未登录或旧数据时静默，页面主体仍可用 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   return (
     <div className="stack">
@@ -108,6 +126,39 @@ export function Patient() {
               </Button>
             </div>
           </Card>
+
+          {mine.length > 0 && (
+            <Card title="我的记录" description="用现在这个账号提交过的分析，点编号可以重新打开。">
+              <ul className="case-list">
+                {mine.map((row) => (
+                  <li key={row.case_id}>
+                    <button
+                      type="button"
+                      className="case-list-item"
+                      onClick={async () => {
+                        setLookup(row.case_id);
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          setResult(await api.patientCase(row.case_id));
+                        } catch (exc) {
+                          setError(exc instanceof Error ? exc : new Error(String(exc)));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <span className="mono small">{row.case_id}</span>
+                      <span className="case-list-text">{row.summary || row.text}</span>
+                      <Pill tone={row.severity === "urgent" ? "bad" : row.severity === "attention" ? "warn" : "ok"}>
+                        {row.severity === "urgent" ? "急" : row.severity === "attention" ? "待看" : "常规"}
+                      </Pill>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </div>
 
         <div className="stack">

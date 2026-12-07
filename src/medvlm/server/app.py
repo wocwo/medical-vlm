@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from medvlm import __version__
+from medvlm.auth import AuthStore
 from medvlm.config import Settings
 from medvlm.dicom import DicomUnavailableError, bytes_to_image
 from medvlm.imaging import ImageDecodeError, ImageTooLargeError, decode_image
@@ -45,6 +46,7 @@ from medvlm.schemas import (
     RAGQueryRequest,
     RAGQueryResponse,
 )
+from medvlm.server.auth_api import create_auth_router
 from medvlm.server.cases_api import create_case_router
 from medvlm.server.clinic import create_clinic_router
 from medvlm.server.pilot import create_pilot_api, create_pilot_router
@@ -84,6 +86,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal pipeline
+        if settings.auth.enabled and settings.auth.seed_demo:
+            try:
+                with AuthStore.from_settings(settings) as store:
+                    store.ensure_demo_users(settings)
+            except Exception as exc:  # 数据层不可用不应阻塞 /health
+                logger.warning("演示账号初始化失败：%s", exc)
         if pipeline is None:
             try:
                 from medvlm.factory import build_pipeline
@@ -109,6 +117,7 @@ def create_app(
     app.state.settings = settings
     app.state.startup_error = None
     # 复核台是独立于模型加载的本地页面，模型未就绪时也应能打开队列。
+    app.include_router(create_auth_router(settings))
     app.include_router(create_pilot_router(settings))
     app.include_router(create_pilot_api(settings))
     app.include_router(create_case_router(settings))

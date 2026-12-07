@@ -10,8 +10,30 @@ export class ApiError extends Error {
   }
 }
 
+const TOKEN_KEY = "medvlm.token";
+
+export function storedToken(): string {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function storeToken(token: string): void {
+  try {
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* 隐私模式下写不进去，退化为仅当前页面有效 */
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+  const token = storedToken();
+  const headers = new Headers(init?.headers);
+  if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(path, { ...init, headers });
   const text = await response.text();
   let data: unknown = null;
   if (text) {
@@ -37,6 +59,35 @@ function jsonBody(body: unknown): RequestInit {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   };
+}
+
+export interface AuthUser {
+  uid: number;
+  username: string;
+  role: "doctor" | "patient";
+  display_name: string;
+}
+
+export function login(username: string, password: string): Promise<{ token: string; user: AuthUser }> {
+  return request("/api/auth/login", jsonBody({ username, password }));
+}
+
+export function register(payload: {
+  username: string;
+  password: string;
+  role: "doctor" | "patient";
+  display_name?: string;
+  invite_code?: string;
+}): Promise<{ user: AuthUser }> {
+  return request("/api/auth/register", jsonBody(payload));
+}
+
+export function me(): Promise<{ user: AuthUser }> {
+  return request("/api/auth/me");
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return request("/api/auth/logout", { method: "POST" });
 }
 
 export interface Health {
@@ -242,6 +293,7 @@ export interface CaseRow {
   doctor_impression: string;
   assessed_at: string;
   agent_session_id: string;
+  owner: string;
 }
 
 export interface CaseMeasurement {
@@ -397,6 +449,13 @@ export const api = {
 
   patientCase: (caseId: string) =>
     request<CaseDetail>(`/clinic/patient/cases/${encodeURIComponent(caseId)}`),
+
+  patientCases: () => request<{ cases: CaseRow[] }>("/clinic/patient/cases"),
+
+  patientCaseImageUrl: (caseId: string) =>
+    `/clinic/patient/cases/${encodeURIComponent(caseId)}/image`,
+
+  myCases: () => request<{ cases: CaseRow[] }>("/clinic/patient/cases"),
 
   cases: (status?: string) =>
     request<{ cases: CaseRow[]; stats: Record<string, number>; statuses: string[] }>(

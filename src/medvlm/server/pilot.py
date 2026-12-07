@@ -14,11 +14,12 @@ import sys
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Form, HTTPException, Query
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
 from medvlm.agent.events import EventSource, EventStore, EventType
+from medvlm.auth import User
 from medvlm.config import Settings
 from medvlm.doctor_sim import (
     DoctorSimError,
@@ -29,6 +30,8 @@ from medvlm.doctor_sim import (
 )
 from medvlm.review import approve_review, load_review, reject_review
 from medvlm.review_store import ReviewStore, ReviewStoreError
+from medvlm.server.auth_api import require_doctor
+from medvlm.storage import connect
 
 _STATUSES = ("awaiting_review", "approved", "rejected")
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
@@ -236,6 +239,8 @@ def create_pilot_router(
     router = APIRouter(prefix="/pilot", tags=["pilot"])
 
     def _store() -> ReviewStore:
+        if settings.storage.backend == "mysql":
+            return ReviewStore(conn=connect(settings, sqlite_path=db_path))
         return ReviewStore(db_path)
 
     def _row(review_id: str) -> dict[str, Any]:
@@ -503,6 +508,7 @@ def create_pilot_api(
     def list_reviews(
         status: str | None = Query(None),
         limit: int = Query(100, ge=1, le=500),
+        user: User = Depends(require_doctor),
     ) -> dict[str, Any]:
         if status is not None and status not in _STATUSES:
             raise HTTPException(status_code=400, detail=f"status 只能是 {list(_STATUSES)}")
@@ -516,7 +522,7 @@ def create_pilot_api(
         }
 
     @router.get("/reviews/{review_id}")
-    def review_detail(review_id: str) -> dict[str, Any]:
+    def review_detail(review_id: str, user: User = Depends(require_doctor)) -> dict[str, Any]:
         row = _row(review_id)
         record = _record(row)
         try:
@@ -547,13 +553,15 @@ def create_pilot_api(
         }
 
     @router.get("/reviews/{review_id}/image")
-    def review_image(review_id: str) -> FileResponse:
+    def review_image(review_id: str, user: User = Depends(require_doctor)) -> FileResponse:
         row = _row(review_id)
         record = _record(row)
         return FileResponse(_image_path(record))
 
     @router.post("/reviews/{review_id}/decision")
-    def review_decision(review_id: str, payload: ReviewDecision) -> dict[str, Any]:
+    def review_decision(
+        review_id: str, payload: ReviewDecision, user: User = Depends(require_doctor)
+    ) -> dict[str, Any]:
         row = _row(review_id)
         record = _record(row)
         if record.get("status") != "awaiting_review":

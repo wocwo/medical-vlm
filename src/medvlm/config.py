@@ -215,6 +215,40 @@ class WorkflowSettings:
 
 
 @dataclass
+class StorageSettings:
+    """关系库存储：默认 SQLite，`mysql` 时所有表落到 DSN 指定的库。"""
+
+    backend: str = "sqlite"  # sqlite | mysql
+    mysql_dsn: str = ""  # mysql://user:pass@127.0.0.1:3306/medvlm
+
+    def validate(self) -> None:
+        if self.backend not in {"sqlite", "mysql"}:
+            raise ValueError("storage.backend 只能是 sqlite 或 mysql")
+        if self.backend == "mysql" and not self.mysql_dsn:
+            raise ValueError("storage.backend=mysql 时必须配置 storage.mysql_dsn")
+
+
+@dataclass
+class AuthSettings:
+    """账号与会话令牌。"""
+
+    enabled: bool = True
+    seed_demo: bool = True
+    token_ttl_hours: float = 12.0
+    doctor_invite_code: str = "MEDVLM-DOCTOR"
+    demo_doctor: str = "doctor"
+    demo_doctor_password: str = "doctor-demo"
+    demo_patient: str = "patient"
+    demo_patient_password: str = "patient-demo"
+
+    def validate(self) -> None:
+        if self.token_ttl_hours <= 0:
+            raise ValueError("auth.token_ttl_hours 必须为正数")
+        if not self.demo_doctor or not self.demo_patient:
+            raise ValueError("auth.demo_doctor / demo_patient 不能为空")
+
+
+@dataclass
 class DeploymentSettings:
     """部署形态与数据边界。
 
@@ -285,6 +319,8 @@ class Settings:
     safety: SafetySettings = field(default_factory=SafetySettings)
     agent: AgentSettings = field(default_factory=AgentSettings)
     workflow: WorkflowSettings = field(default_factory=WorkflowSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
+    auth: AuthSettings = field(default_factory=AuthSettings)
     deployment: DeploymentSettings = field(default_factory=DeploymentSettings)
     log_level: str = "INFO"
     seed: int = 42
@@ -297,6 +333,8 @@ class Settings:
             self.safety,
             self.agent,
             self.workflow,
+            self.storage,
+            self.auth,
             self.deployment,
         ):
             section.validate()
@@ -331,6 +369,8 @@ class Settings:
             "safety": _as_dict(self.safety),
             "agent": _as_dict(self.agent),
             "workflow": _as_dict(self.workflow),
+            "storage": _as_dict(self.storage),
+            "auth": _as_dict(self.auth),
             "deployment": _as_dict(self.deployment),
             "log_level": self.log_level,
             "seed": self.seed,
