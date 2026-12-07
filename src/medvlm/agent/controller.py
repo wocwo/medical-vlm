@@ -25,6 +25,7 @@ from PIL import Image
 
 from medvlm.agent.actions import Action, Observation
 from medvlm.agent.budget import Budget, BudgetExceeded
+from medvlm.agent.contract import AgentReply
 from medvlm.agent.delegate import DelegateError, DelegateOutcome, DelegateSpec
 from medvlm.agent.events import Event, EventSource, EventStore, EventType, new_session_id
 from medvlm.agent.planner import Planner, RulePlanner, ScriptedPlanner
@@ -93,6 +94,7 @@ class AgentController:
         self._state = ControllerState.RUNNING
         self._pending_decision: Decision | None = None
         self._pending_action_event_id: int | None = None
+        self._safety: dict[str, Any] = {}
         self._created_at = _now()
         self._saved = False
 
@@ -372,6 +374,20 @@ class AgentController:
             raise RuntimeError("controller not started")
         return self.runtime.result(self.session)
 
+    def set_safety(self, safety: dict[str, Any] | None) -> None:
+        """Attach the input-gate decision without persisting free text."""
+        self._safety = dict(safety or {})
+
+    def reply(self, *, safety: dict[str, Any] | None = None) -> AgentReply:
+        """Return the strict, versioned reply contract for this session."""
+        if self.session is None:
+            raise RuntimeError("controller not started")
+        return AgentReply.from_result(
+            self.result(),
+            session_id=self.session_id,
+            safety=safety if safety is not None else self._safety,
+        )
+
     def events(self) -> list[Event]:
         return self.store.list(self.session_id)
 
@@ -514,6 +530,7 @@ class AgentController:
         else:
             self._state = ControllerState.ERROR
         self._record_state(self._state.value)
+        reply = self.reply() if self.session is not None else None
         self.store.append(
             self.session_id,
             EventType.FINISHED,
@@ -522,6 +539,7 @@ class AgentController:
                 "status": status,
                 "safe_mode": bool(self.session.state.safe_mode) if self.session else False,
                 "report_chars": len(self.session.state.report) if self.session else 0,
+                "reply": reply.to_dict() if reply is not None else None,
             },
         )
 

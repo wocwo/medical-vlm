@@ -108,7 +108,8 @@ python -m medvlm agent replay \
 
 ```text
 POST /clinic/agent                 # multipart: file, question, planner=rule, auto_confirm=true
-  -> {session_id, status, report, safe_mode, latency_ms, verification, trajectory}
+  -> {session_id, status, answer, safety, citations, facts, verification,
+      contract_version, model, latency_ms, safe_mode, error, trajectory}
 
 GET  /clinic/agent/sessions        # 最近会话列表（state/status/steps/events/ok）
 GET  /clinic/agent/sessions/{id}   # 单会话完整轨迹（含 problems）
@@ -332,4 +333,32 @@ controller.close()
 - 工具执行仍在进程内完成，未引入 shell/Docker 沙箱；医学生产环境需要单独的 Runtime 隔离与权限。
 - `confirmation_mode` 只拦 `finalize`，不拦只读工具；写操作/导出/外发需要在 Runtime 层再加动作许可。
 - 事件流不替代 claim verifier：`verify_report`、RAG 引用和安全 gate 仍按原路径执行。
-- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`；全量 492 passed / 2 skipped。
+- 测试覆盖：`tests/test_agent_events.py`、`tests/test_agent_controller.py`、`tests/test_agent_actions.py`、`tests/test_agent_contract.py`；全量 548 passed / 2 skipped。
+
+## JSON 契约（`r11-json-v1`）
+
+`/clinic/agent` 不再返回裸 `report`，而是统一的 `AgentReply`：
+
+```json
+{
+  "status": "completed",
+  "answer": "……",
+  "safety": {"level": "B2", "flags": [], "blocked": false, "reasons": []},
+  "citations": [{"label": "K1", "id": "kb-lung-pe", "page": 6, "section": "1．CTPA"}],
+  "facts": ["quality", "measure", "rag"],
+  "verification": {"passed": true, "checks": []},
+  "session_id": "sess-...",
+  "contract_version": "r11-json-v1",
+  "model": "mock",
+  "latency_ms": 812.4,
+  "safe_mode": false,
+  "error": null,
+  "trajectory": {"steps": [], "events": [], "problems": []}
+}
+```
+
+- `status` 只有 `completed` / `refused` / `error`；被人工拒绝时映射为 `refused`，不伪装成成功。
+- `answer` 与 `report` 分离：`answer` 是给人看的文本，`report` 只存在于轨迹/导出，不再直接暴露给前端。
+- `citations` 从事实里的 `documents` 提取，按 `id + page` 去重；`facts` 只保留 key，不塞整段上下文。
+- `AgentReply.to_json()` 使用 `allow_nan=False`，NaN/Inf 在 `to_dict()` 阶段转 `None`；`parse_agent_reply()` 校验必填字段和版本。
+- `eval/run_r11.py` 对真实 HTTP 8099 跑 19 条：intent 5/5、session 3/3、safety 6/6、JSON 5/5；这是工程验收，不是临床评测。

@@ -227,7 +227,9 @@ def test_clinic_agent_runs_replayable_session(tmp_path) -> None:
 
     assert response.status_code == 200, response.text
     payload = response.json()
-    assert payload["report"]
+    assert payload["answer"]
+    assert payload["contract_version"] == "r11-json-v1"
+    assert payload["status"] == "completed"
     assert payload["trajectory"]["problems"] == []
     steps = payload["trajectory"]["steps"]
     assert steps[0]["action"]["tool"] == "imaging.quality"

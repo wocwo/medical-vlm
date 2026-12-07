@@ -328,11 +328,15 @@ document.getElementById('agentRun').addEventListener('click', async () => {{
     body.append('question', document.getElementById('agentQuestion').value);
     const r = await fetch('/clinic/agent', {{method:'POST', body}});
     const data = await r.json(); if (!r.ok) throw new Error(data.detail || '请求失败');
-    const steps = (data.trajectory.steps || []).map(step => {{
+    const payload = data.reply && typeof data.reply === 'object' ? data.reply : data;
+    const steps = (data.trajectory && data.trajectory.steps || []).map(step => {{
       const o = step.observation || {{}};
       return `#${{step.index + 1}} ${{step.action.type}} ${{step.action.tool || '-'}} -> ${{o.ok ? 'ok' : 'fail'}}  ${{(o.error || o.summary || '').slice(0, 80)}}`;
     }});
-    out.textContent = `会话 ${{data.session_id}}  status=${{data.status}}  safe_mode=${{data.safe_mode}}\n` + steps.join('\\n');
+    const answer = payload.answer || '';
+    const cites = (payload.citations || []).length;
+    out.textContent = `会话 ${{data.session_id}}  status=${{payload.status || data.status}}  safe_mode=${{payload.safe_mode ?? data.safe_mode}}  citations=${{cites}}\n` +
+      (answer ? answer + '\\n\\n' : '') + steps.join('\\n');
   }} catch (e) {{ out.textContent = '会话失败：' + e.message; }}
   finally {{ button.disabled = false; }}
 }});
@@ -642,14 +646,14 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             confirmation_mode=not auto_confirm,
         )
         controller.start(image, text)
+        controller.set_safety(decision.audit_dict())
         try:
             while controller.state is ControllerState.RUNNING:
                 outcome = controller.step()
                 if outcome is not None and outcome.requires_confirmation:
                     controller.confirm()
-            result = controller.result()
+            reply = controller.reply()
             trajectory = build_trajectory(controller.events())
-            session_id = controller.session_id
         finally:
             controller.close()
 
@@ -659,12 +663,7 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
                 {"event": "agent", "route": "imaging", **decision.audit_dict()},
             )
         return {
-            "session_id": session_id,
-            "status": result.status,
-            "report": result.report,
-            "safe_mode": result.safe_mode,
-            "latency_ms": result.latency_ms,
-            "verification": result.verification,
+            **reply.to_dict(),
             "trajectory": trajectory.to_dict(),
         }
 
@@ -685,6 +684,7 @@ def create_clinic_router(settings: Settings, *, engine: Any | None = None) -> AP
             confirmation_mode=not auto_confirm,
         )
         controller.start(image, text)
+        controller.set_safety(decision.audit_dict())
         session_id = controller.session_id
         with _AGENT_RUNS_LOCK:
             _prune_agent_runs()

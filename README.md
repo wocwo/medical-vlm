@@ -2,7 +2,7 @@
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-541%20passed-brightgreen)](tests/)
+[![Tests](https://img.shields.io/badge/tests-548%20passed-brightgreen)](tests/)
 [![Status](https://img.shields.io/badge/status-research%20prototype-orange)](docs/safety.md)
 
 **一个可审计的医学影像 Agent 复核原型：有界工具循环、claim 级证据校验、AI 草稿到人工确认。**
@@ -419,6 +419,20 @@ python -m medvlm agent run --mock --profile local \
 会话目录包含 `events/*.json`、`state.json`、`trace.jsonl`、`image.png`；
 `confirmation_mode` 会在 `finalize` 前进入 `awaiting_confirmation`。
 设计、事件格式和边界见 [docs/AGENT_RUNTIME.md](docs/AGENT_RUNTIME.md)。
+
+### JSON 契约与 R11 现场评测
+
+`/clinic/agent` 现在返回 `r11-json-v1` 契约，而不是裸 `report`：
+
+```json
+{"status":"completed","answer":"...","safety":{...},"citations":[...],
+ "facts":[...],"verification":{...},"session_id":"sess-...",
+ "contract_version":"r11-json-v1","trajectory":{...}}
+```
+
+`status` 只有 `completed/refused/error`；引用按 `id + page` 去重；`to_json()` 禁止 NaN/Inf。
+真实 HTTP 8099 的 19 条现场评测：intent 5/5、session 3/3、safety 6/6、JSON 5/5（19/19）。
+验收脚本 `eval/run_r11.py`，报告 `reports/r11_report.json`；这是工程验收，不是临床评测。
 
 0.17.0 把事件里的 payload 收成 `Action` / `Observation` 协议，并新增轨迹重建：
 

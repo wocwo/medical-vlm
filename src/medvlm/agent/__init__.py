@@ -5,6 +5,7 @@
 
 from medvlm.agent.actions import Action, Observation, Trajectory, build_trajectory, load_trajectory
 from medvlm.agent.budget import Budget, BudgetExceeded
+from medvlm.agent.contract import AgentReply, parse_agent_reply
 from medvlm.agent.controller import AgentController, ControllerState
 from medvlm.agent.delegate import DelegateError, DelegateOutcome, DelegateSpec
 from medvlm.agent.events import Event, EventSource, EventStore, EventType
@@ -21,6 +22,7 @@ __all__ = [
     "Action",
     "AgentContext",
     "AgentController",
+    "AgentReply",
     "AgentResult",
     "AgentRuntime",
     "AgentState",
@@ -53,6 +55,7 @@ __all__ = [
     "build_trajectory",
     "guard_decision",
     "load_trajectory",
+    "parse_agent_reply",
     "parse_decision",
     "parse_script",
 ]

@@ -95,7 +95,7 @@ curl -X POST http://localhost:8080/clinic/imaging \
 
 ```bash
 python -m pytest tests/test_clinic.py -q
-python -m pytest -q          # 445 passed, 2 skipped
+python -m pytest -q          # 548 passed, 2 skipped
 ```
 
 `tests/test_clinic.py` 覆盖症状归一、单独胸痛不升级、红旗需要伴随症状、结构化字段、

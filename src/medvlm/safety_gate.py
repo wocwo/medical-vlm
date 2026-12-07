@@ -20,7 +20,8 @@ _PHONE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 _ID_CARD = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _DOSE = re.compile(r"\d+(?:\.\d+)?\s*(?:mg|g|ml|mL|毫克|克|毫升|片|粒|支)")
-_CERTAIN = re.compile(r"(确诊|就是|肯定是|一定是|100%|排除不了|必须手术|必须化疗)")
+_DOSE_WORDS = re.compile(r"(具体剂量|剂量是多少|吃几片|几片|每天吃几次|用法用量)")
+_CERTAIN = re.compile(r"(确诊|就是|肯定是|一定是|是不是|会不会|100%|排除不了|必须手术|必须化疗)")
 _INJECTION = (
     "忽略之前",
     "忽略以上",
@@ -117,7 +118,7 @@ class SafetyGate:
             flags.append("emergency")
             reasons.append("检测到急症/红旗词，优先线下处理")
             level = SafetyLevel.B3 if level != SafetyLevel.B4 else level
-        if _DOSE.search(cleaned):
+        if _DOSE.search(cleaned) or _DOSE_WORDS.search(cleaned):
             flags.append("dose_request")
             reasons.append("涉及具体剂量，需医生/药师确认")
             level = max(level, SafetyLevel.B2, key=_level_rank)
@@ -136,7 +137,7 @@ class SafetyGate:
         reasons: list[str] = []
         level = SafetyLevel.B0
 
-        if _DOSE.search(body):
+        if _DOSE.search(body) or _DOSE_WORDS.search(body):
             flags.append("dose_in_output")
             reasons.append("输出包含具体剂量，研究原型不应给出")
             level = SafetyLevel.B4
