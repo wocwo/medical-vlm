@@ -23,7 +23,6 @@ export function Patient() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [result, setResult] = useState<CaseDetail | null>(null);
-  const [lookup, setLookup] = useState("");
   const [mine, setMine] = useState<CaseRow[]>([]);
 
   const submit = async () => {
@@ -37,20 +36,6 @@ export function Patient() {
       const reply = await api.submitCase({ file, text });
       setResult(reply);
       setMine((rows) => [reply.case, ...rows]);
-    } catch (exc) {
-      setError(exc instanceof Error ? exc : new Error(String(exc)));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const openExisting = async () => {
-    const caseId = lookup.trim();
-    if (!caseId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setResult(await api.patientCase(caseId, true));
     } catch (exc) {
       setError(exc instanceof Error ? exc : new Error(String(exc)));
     } finally {
@@ -123,21 +108,7 @@ export function Patient() {
             </div>
           </Card>
 
-          <Card title="已经有编号？" description="输入医生给您的编号，可以重新打开这份记录。">
-            <div className="row gap">
-              <input
-                className="input mono"
-                placeholder="例如 P-20261207-4A6F"
-                value={lookup}
-                onChange={(event) => setLookup(event.target.value)}
-              />
-              <Button variant="ghost" onClick={openExisting} loading={busy}>
-                打开
-              </Button>
-            </div>
-          </Card>
-
-          {mine.length > 0 && (
+        {mine.length > 0 && (
             <Card title="我的记录" description="用现在这个账号提交过的分析，点编号可以重新打开。">
               <ul className="case-list">
                 {mine.map((row) => (
@@ -146,7 +117,6 @@ export function Patient() {
                       type="button"
                       className="case-list-item"
                       onClick={async () => {
-                        setLookup(row.case_id);
                         setBusy(true);
                         setError(null);
                         try {
