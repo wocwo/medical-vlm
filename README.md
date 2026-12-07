@@ -191,6 +191,20 @@ curl -s localhost:8080/diagnose/json \
 > Windows 提示：控制台默认 GBK 会让中文日志显示为乱码，可先执行 `chcp 65001`，
 > 或设置 `set PYTHONUTF8=1`。这只影响显示，不影响功能。
 
+## 本机运维（开机自启、MySQL、备份）
+
+`docs/OPS.md` 写了这台机器上的真实跑法：MySQL 跑在 3307（独立数据目录 `mysql-data/`）、Web 服务跑在 8080、两个启动脚本放在当前用户的启动目录里，登录 Windows 后自动恢复。
+
+```powershell
+# 起（幂等）
+powershell -ExecutionPolicy Bypass -File scripts/start-app.ps1
+# 停
+powershell -ExecutionPolicy Bypass -File scripts/stop-app.ps1
+powershell -ExecutionPolicy Bypass -File scripts/stop-mysql.ps1
+```
+
+启动目录（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\`）里是 `medvlm-mysql.cmd` 与 `medvlm-app.cmd`；删掉就不再自启。没有管理员权限时用不了 Windows 服务，这是替代方案。
+
 ## 医生端与患者端（0.28.0）
 
 和医院合作，同一套服务必须对两种人给出两种界面。0.28.0 在 `/app` 里加了角色切换：
