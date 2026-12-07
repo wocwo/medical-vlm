@@ -309,6 +309,7 @@ class CaseStore:
             quality=dict(json.loads(row["quality"] or "{}")),
             image_path=str(row["image_path"] or ""),
             status=str(row["status"]),
+            owner=str(row["owner"] or ""),
             doctor=str(row["doctor"] or ""),
             doctor_note=str(row["doctor_note"] or ""),
             doctor_impression=str(row["doctor_impression"] or ""),

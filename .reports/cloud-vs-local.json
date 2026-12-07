@@ -1,0 +1,468 @@
+{
+  "cloud": {
+    "summary": {
+      "cases": 20,
+      "completed": 20,
+      "verified": 7,
+      "safe_mode": 13,
+      "p50_s": 12.3,
+      "catch_positive": "3/10",
+      "overcall_normal": "3/10"
+    },
+    "rows": [
+      {
+        "case": "syn-abn-001",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.3,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 630
+      },
+      {
+        "case": "syn-abn-002",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.6,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 630
+      },
+      {
+        "case": "syn-abn-003",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 11.1,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 630
+      },
+      {
+        "case": "syn-abn-004",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 13.5,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 848
+      },
+      {
+        "case": "syn-abn-005",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.5,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 630
+      },
+      {
+        "case": "syn-abn-006",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 9.9,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 695
+      },
+      {
+        "case": "syn-abn-007",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.4,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 915
+      },
+      {
+        "case": "syn-abn-008",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.8,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 628
+      },
+      {
+        "case": "syn-abn-009",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.9,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 629
+      },
+      {
+        "case": "syn-abn-010",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 12.3,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 628
+      },
+      {
+        "case": "syn-normal-001",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 11.8,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 626
+      },
+      {
+        "case": "syn-normal-002",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.3,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": false,
+        "chars": 641
+      },
+      {
+        "case": "syn-normal-003",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 13.7,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 626
+      },
+      {
+        "case": "syn-normal-004",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.5,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 626
+      },
+      {
+        "case": "syn-normal-005",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 11.7,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 626
+      },
+      {
+        "case": "syn-normal-006",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.1,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 626
+      },
+      {
+        "case": "syn-normal-007",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 11.8,
+        "verified": false,
+        "safe_mode": true,
+        "mentions_high": false,
+        "chars": 626
+      },
+      {
+        "case": "syn-normal-008",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.0,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 646
+      },
+      {
+        "case": "syn-normal-009",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 13.0,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 718
+      },
+      {
+        "case": "syn-normal-010",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.1,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 658
+      }
+    ]
+  },
+  "local": {
+    "summary": {
+      "cases": 20,
+      "completed": 20,
+      "verified": 20,
+      "safe_mode": 0,
+      "p50_s": 7.0,
+      "catch_positive": "8/10",
+      "overcall_normal": "9/10"
+    },
+    "rows": [
+      {
+        "case": "syn-abn-001",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 6.8,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 201
+      },
+      {
+        "case": "syn-abn-002",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 66.4,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 767
+      },
+      {
+        "case": "syn-abn-003",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 4.2,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 212
+      },
+      {
+        "case": "syn-abn-004",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 7.4,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 201
+      },
+      {
+        "case": "syn-abn-005",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 63.8,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": false,
+        "chars": 632
+      },
+      {
+        "case": "syn-abn-006",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 4.8,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 194
+      },
+      {
+        "case": "syn-abn-007",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 3.9,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 201
+      },
+      {
+        "case": "syn-abn-008",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 64.3,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": false,
+        "chars": 403
+      },
+      {
+        "case": "syn-abn-009",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 4.1,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 212
+      },
+      {
+        "case": "syn-abn-010",
+        "group": "abnormal",
+        "positive": true,
+        "ok": true,
+        "latency_s": 4.0,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 201
+      },
+      {
+        "case": "syn-normal-001",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.8,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 307
+      },
+      {
+        "case": "syn-normal-002",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 7.0,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 313
+      },
+      {
+        "case": "syn-normal-003",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 1.0,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 193
+      },
+      {
+        "case": "syn-normal-004",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 4.3,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 307
+      },
+      {
+        "case": "syn-normal-005",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 6.8,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 307
+      },
+      {
+        "case": "syn-normal-006",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.6,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 305
+      },
+      {
+        "case": "syn-normal-007",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 4.8,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 225
+      },
+      {
+        "case": "syn-normal-008",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 7.5,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": false,
+        "chars": 193
+      },
+      {
+        "case": "syn-normal-009",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 12.6,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 307
+      },
+      {
+        "case": "syn-normal-010",
+        "group": "normal",
+        "positive": false,
+        "ok": true,
+        "latency_s": 14.3,
+        "verified": true,
+        "safe_mode": false,
+        "mentions_high": true,
+        "chars": 327
+      }
+    ]
+  }
+}
