@@ -42,10 +42,10 @@ if (-not (Test-Path $Data)) {
 $LogDir = Split-Path -Parent $Log
 if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory $LogDir | Out-Null }
 
+$Config = Join-Path $Root "my-medvlm.ini"
+
 $arguments = @(
-    '--basedir="C:\Program Files\MySQL\MySQL Server 8.0"',
-    "--datadir=`"$Data`"",
-    "--port=$Port",
+    "--defaults-file=`"$Config`"",
     "--console"
 )
 

@@ -98,14 +98,35 @@ class MysqlConnection:
 
     dialect = "mysql"
 
-    def __init__(self, connection: Any) -> None:
+    def __init__(self, connection: Any, options: dict[str, Any] | None = None) -> None:
         self._conn = connection
+        self._options = dict(options or {})
         self._lock = threading.RLock()
+
+    def _ensure_alive(self) -> None:
+        """数据库重启后，长连接会失效；执行前 ping 一次并重连。"""
+
+        try:
+            self._conn.ping(reconnect=True)
+            return
+        except Exception:  # noqa: BLE001 - 旧连接已不可用，直接重建
+            pass
+        if not self._options:
+            return
+        import pymysql
+
+        self._conn = pymysql.connect(
+            **self._options,
+            cursorclass=pymysql.cursors.DictCursor,
+            autocommit=True,
+            connect_timeout=5,
+        )
 
     # -- sqlite3 兼容接口 -------------------------------------------------
     def execute(self, sql: str, params: Iterable[Any] = ()) -> _MysqlCursor:
         adapted = _to_mysql_sql(sql)
         with self._lock:
+            self._ensure_alive()
             cursor = self._conn.cursor()
             try:
                 cursor.execute(adapted, tuple(params))
@@ -201,7 +222,7 @@ def connect_mysql(dsn: str) -> MysqlConnection:
         )
     except Exception as exc:  # noqa: BLE001 - 连接失败原因要原样透出
         raise StorageError(f"连接 MySQL 失败：{exc}") from exc
-    return MysqlConnection(connection)
+    return MysqlConnection(connection, options)
 
 
 def connect(settings: Settings, *, sqlite_path: str | Path) -> Any:
