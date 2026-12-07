@@ -242,7 +242,8 @@ pre {
 
 .split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* 详情页以文字为主：左栏（草稿/分析）宽，右栏（影像/状态）窄 */
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -815,7 +816,7 @@ tr.row-hot td {
 
 .review-image {
   width: 100%;
-  max-height: 420px;
+  max-height: 260px;
   object-fit: contain;
   border-radius: 10px;
   background: #0b1220;
