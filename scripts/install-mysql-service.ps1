@@ -33,7 +33,9 @@ if ($existing) {
     Start-Sleep -Seconds 2
 }
 
-$binPath = "`"$mysqld`" --defaults-file=`"$ini`""
+# 末尾必须带上服务名：mysqld 用这个位置参数向 SCM 注册自己，
+# 少了它，进程能起来并监听端口，但 SCM 永远等不到握手，30 秒后报 1053。
+$binPath = "`"$mysqld`" --defaults-file=`"$ini`" $name"
 Write-Host "服务程序：$binPath"
 
 New-Service -Name $name `
